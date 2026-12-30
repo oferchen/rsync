@@ -307,12 +307,32 @@ impl ConfinedFallback {
     /// clean removal, because [`std::fs::remove_dir_all`] returns `Err` rather
     /// than surviving entries.
     pub fn remove_dir_all_at(&self, path: &Path, am_root: bool) -> io::Result<UnlinkResidue> {
+        self.remove_dir_all_at_until(path, am_root, || false)
+    }
+
+    /// [`Self::remove_dir_all_at`] that asks `stop` before each change; see
+    /// [`recursive_unlinkat_until`](crate::recursive_unlinkat_until). Arm 1
+    /// asks only once, because [`std::fs::remove_dir_all`] cannot be stopped.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::remove_dir_all_at`], plus
+    /// [`shutdown_error`](crate::signal::shutdown_error) for a stopped descent.
+    pub fn remove_dir_all_at_until(
+        &self,
+        path: &Path,
+        am_root: bool,
+        stop: fn() -> bool,
+    ) -> io::Result<UnlinkResidue> {
+        if stop() {
+            return Err(crate::signal::shutdown_error());
+        }
         match self.resolve(path)? {
             Resolved::Unconfined => {
                 std::fs::remove_dir_all(path).map(|()| UnlinkResidue::default())
             }
             Resolved::Confined { parent, leaf } => {
-                crate::recursive_unlinkat(parent.as_fd(), leaf.as_os_str(), am_root)
+                crate::recursive_unlinkat_until(parent.as_fd(), leaf.as_os_str(), am_root, stop)
             }
         }
     }

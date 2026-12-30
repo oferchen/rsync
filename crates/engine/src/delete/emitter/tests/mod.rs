@@ -35,6 +35,7 @@ mod dispatch;
 mod error_policy;
 #[cfg(unix)]
 mod sandbox;
+mod shutdown;
 #[cfg(unix)]
 mod unconfined_escape;
 #[cfg(windows)]
@@ -59,11 +60,14 @@ pub(super) fn dir_child(parent: &str, name: &str) -> FileEntry {
 
 /// Failure plan: for each (path, errno) pair, the next call against
 /// that path returns the matching error before falling back to the
-/// recording behaviour.
+/// recording behaviour. `Interrupted` stands for the shutdown error of a
+/// stopped removal.
 #[derive(Debug, Default)]
 pub(super) struct ScriptedDeleteFs {
     inner: RecordingDeleteFs,
     rules: Mutex<Vec<(PathBuf, io::ErrorKind)>>,
+    /// The call against this path succeeds and raises the shutdown flag.
+    signal_at: Option<PathBuf>,
     /// Scripted [`UnlinkResidue`] values returned by `remove_dir_all_at`,
     /// keyed on the leaf name, so tests can model a recursive peel that
     /// stepped over a child error or left the root non-empty.
@@ -78,6 +82,13 @@ impl ScriptedDeleteFs {
 
     pub(super) fn fail(self, path: &str, kind: io::ErrorKind) -> Self {
         lock_or_recover(&self.rules).push((PathBuf::from(path), kind));
+        self
+    }
+
+    /// Raises the shutdown flag while the call against `path` runs, as a
+    /// signal that arrives during that removal does.
+    pub(super) fn signal_at(mut self, path: &str) -> Self {
+        self.signal_at = Some(PathBuf::from(path));
         self
     }
 
@@ -102,9 +113,15 @@ impl ScriptedDeleteFs {
     }
 
     fn maybe_fail(&self, path: &Path) -> Option<io::Error> {
+        if self.signal_at.as_deref() == Some(path) {
+            fast_io::signal::mark_shutdown();
+        }
         let mut rules = lock_or_recover(&self.rules);
         let position = rules.iter().position(|(p, _)| p == path)?;
         let (_, kind) = rules.remove(position);
+        if kind == io::ErrorKind::Interrupted {
+            return Some(fast_io::signal::shutdown_error());
+        }
         Some(io::Error::new(kind, "scripted failure"))
     }
 }

@@ -672,7 +672,12 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
                 rsync_error!(code.as_i32(), "{}", code.description()).with_role(Role::Receiver);
             ClientError::with_code(code, message)
         }
-        LocalCopyErrorKind::Interrupted => signal_interrupt_error(Role::Sender),
+        // upstream: rsync.c:896 sig_int() - a signal to the process group stops
+        // the sender in exit_cleanup(RERR_SIGNAL) and the generator through
+        // io.c:619 handle_kill_signal(); each prints its own log_exit() line.
+        LocalCopyErrorKind::Interrupted => {
+            signal_interrupt_error(Role::Generator).after(signal_interrupt_error(Role::Sender))
+        }
     }
 }
 
@@ -1646,8 +1651,8 @@ mod tests {
 
         /// upstream: rsync.c:sig_int -> exit_cleanup(RERR_SIGNAL) (20);
         /// log.c:log_exit renders the fixed log.c:118 rerr_names entry
-        /// `received SIGINT, SIGTERM, or SIGHUP (code 20)` once, tagged with the
-        /// sending half's role. The per-file RERR_PARTIAL (23) must not leak
+        /// `received SIGINT, SIGTERM, or SIGHUP (code 20)` once per process: the
+        /// sender's line first, then the generator's. The per-file RERR_PARTIAL (23) must not leak
         /// into the code shown, and the wording must not read "interrupted by
         /// signal".
         #[test]
@@ -1656,21 +1661,26 @@ mod tests {
 
             assert_eq!(client_error.code(), ExitCode::Signal);
             assert_eq!(client_error.exit_code(), 20);
-            let msg = client_error.to_string();
-            assert!(msg.contains("received SIGINT, SIGTERM, or SIGHUP"), "{msg}");
-            assert!(msg.contains("(code 20)"), "{msg}");
-            assert!(msg.contains("[sender="), "{msg}");
-            assert!(!msg.contains("interrupted by signal"), "{msg}");
-            assert!(!msg.contains("(code 23)"), "{msg}");
+            let sender = client_error.preceding().expect("the sender's line");
+            assert!(sender.preceding().is_none());
+            for (report, role) in [(sender, "[sender="), (&client_error, "[generator=")] {
+                let msg = report.to_string();
+                assert!(msg.contains("received SIGINT, SIGTERM, or SIGHUP"), "{msg}");
+                assert!(msg.contains("(code 20)"), "{msg}");
+                assert!(msg.contains(role), "{msg}");
+                assert!(!msg.contains("interrupted by signal"), "{msg}");
+                assert!(!msg.contains("(code 23)"), "{msg}");
+            }
         }
 
         #[test]
         fn signal_interrupt_error_matches_map_output() {
             let direct = signal_interrupt_error(Role::Sender);
             assert_eq!(direct.code(), ExitCode::Signal);
+            let mapped = map_local_copy_error(LocalCopyError::interrupted());
             assert_eq!(
-                direct.to_string(),
-                map_local_copy_error(LocalCopyError::interrupted()).to_string()
+                Some(direct.to_string()),
+                mapped.preceding().map(ToString::to_string)
             );
         }
 

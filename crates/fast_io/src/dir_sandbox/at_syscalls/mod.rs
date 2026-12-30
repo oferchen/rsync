@@ -76,7 +76,7 @@ pub use rename::{
     confined_copy_then_unlink, confined_rename, renameat, renameat_via_sandbox_or_fallback,
 };
 pub use unlink::{
-    UnlinkFailure, UnlinkFlags, UnlinkResidue, recursive_unlinkat,
+    UnlinkFailure, UnlinkFlags, UnlinkResidue, recursive_unlinkat, recursive_unlinkat_until,
     recursive_unlinkat_via_sandbox_or_fallback, unlink_path, unlink_via_sandbox_or_fallback,
     unlinkat,
 };

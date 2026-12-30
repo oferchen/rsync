@@ -1391,6 +1391,66 @@ fn recursive_unlinkat_removes_three_deep_tree() {
     assert!(remaining.is_empty(), "root must be empty: {remaining:?}");
 }
 
+/// upstream: delete.c:151-241 delete_dir_contents() removes one entry at a
+/// time, so a signal leaves every entry it had not reached, and the directory.
+#[test]
+fn recursive_unlinkat_until_stops_before_the_next_entry() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Lets the descent enter the root and remove one child.
+    fn stop_at_third_question() -> bool {
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        ASKED.fetch_add(1, Ordering::Relaxed) >= 2
+    }
+
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    let tree = root.join("tree");
+    std::fs::create_dir(&tree).expect("mkdir");
+    for name in ["a", "b", "c"] {
+        std::fs::write(tree.join(name), b"x").expect("write");
+    }
+    let dirfd = secure_open_dir(&root).expect("open root");
+
+    let error = recursive_unlinkat_until(
+        dirfd.as_fd(),
+        OsStr::new("tree"),
+        false,
+        stop_at_third_question,
+    )
+    .expect_err("the descent stops");
+
+    assert!(crate::signal::is_shutdown_error(&error), "{error}");
+    assert_eq!(std::fs::read_dir(&tree).expect("read").count(), 2);
+}
+
+/// The directory is empty, but the stop came before its `rmdir`.
+#[test]
+fn recursive_unlinkat_until_keeps_the_directory_after_a_stop() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn stop_at_third_question() -> bool {
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        ASKED.fetch_add(1, Ordering::Relaxed) >= 2
+    }
+
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    let tree = root.join("tree");
+    std::fs::create_dir(&tree).expect("mkdir");
+    std::fs::write(tree.join("only"), b"x").expect("write");
+    let dirfd = secure_open_dir(&root).expect("open root");
+
+    let error = recursive_unlinkat_until(
+        dirfd.as_fd(),
+        OsStr::new("tree"),
+        false,
+        stop_at_third_question,
+    )
+    .expect_err("the descent stops");
+
+    assert!(crate::signal::is_shutdown_error(&error), "{error}");
+    assert_eq!(std::fs::read_dir(&tree).expect("kept").count(), 0);
+}
+
 #[test]
 fn recursive_unlinkat_treats_missing_root_as_success() {
     let (_keep, root) = test_support::create_canonical_tempdir();

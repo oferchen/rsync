@@ -46,6 +46,13 @@ const IO_URING_COPY_THRESHOLD: u64 = 256 * 1024; // 256KB
 /// Small files benefit from the simpler read/write path due to lower syscall overhead.
 const COPY_FILE_RANGE_THRESHOLD: u64 = 64 * 1024; // 64KB
 
+/// Most bytes handed to one `copy_file_range` call.
+///
+/// The kernel does not return early for a signal on every filesystem, so this
+/// bounds how much is copied after a stop request.
+#[cfg(target_os = "linux")]
+const COPY_FILE_RANGE_CHUNK: u64 = 64 * 1024 * 1024;
+
 /// Copies bytes between two files using the best available I/O mechanism.
 ///
 /// This function automatically selects the optimal transfer method:
@@ -58,6 +65,9 @@ const COPY_FILE_RANGE_THRESHOLD: u64 = 64 * 1024; // 64KB
 /// * `source` - Source file to read from (uses current file position)
 /// * `destination` - Destination file to write to (uses current file position)
 /// * `length` - Number of bytes to copy
+///
+/// A shutdown request does not stop this copy: its callers have no way to tell
+/// a stopped copy from a short source. See [`copy_file_contents_buffered`].
 ///
 /// # Returns
 ///
@@ -86,12 +96,12 @@ const COPY_FILE_RANGE_THRESHOLD: u64 = 64 * 1024; // 64KB
 /// ```
 pub fn copy_file_contents(source: &File, destination: &File, length: u64) -> io::Result<u64> {
     if length >= IO_URING_COPY_THRESHOLD
-        && let Ok(copied) = try_io_uring_copy(source, destination, length)
+        && let Ok(copied) = try_io_uring_copy(source, destination, length, || false)
     {
         return Ok(copied);
     }
     if length >= COPY_FILE_RANGE_THRESHOLD
-        && let Ok(copied) = try_copy_file_range(source, destination, length)
+        && let Ok(copied) = try_copy_file_range(source, destination, length, || false)
     {
         return Ok(copied);
     }
@@ -111,6 +121,8 @@ pub enum CopyFailure {
     Read(io::Error),
     /// Writing the destination failed.
     Write(io::Error),
+    /// A shutdown signal stopped the copy before `length` bytes were written.
+    Interrupted,
 }
 
 /// Like [`copy_file_contents`] but uses a caller-provided buffer for the
@@ -125,24 +137,44 @@ pub enum CopyFailure {
 ///
 /// Returns the failing side of the read/write fallback. A failed zero-copy
 /// attempt is not an error: the fallback repeats the copy and reports whichever
-/// side then fails.
+/// side then fails. `stop` is asked between chunks, normally
+/// [`shutdown_requested`](crate::signal::shutdown_requested); a copy it stops
+/// is [`CopyFailure::Interrupted`], never a short count.
+///
+/// upstream: `receiver.c:495 receive_data()` handles one token at a time,
+/// so a signal ends a large file in the middle.
 pub fn copy_file_contents_buffered(
     source: &File,
     destination: &File,
     length: u64,
     buffer: &mut [u8],
+    stop: fn() -> bool,
+) -> Result<u64, CopyFailure> {
+    let copied = copy_tiers_until(source, destination, length, buffer, stop)?;
+    if copied < length && stop() {
+        return Err(CopyFailure::Interrupted);
+    }
+    Ok(copied)
+}
+
+fn copy_tiers_until(
+    source: &File,
+    destination: &File,
+    length: u64,
+    buffer: &mut [u8],
+    stop: fn() -> bool,
 ) -> Result<u64, CopyFailure> {
     if length >= IO_URING_COPY_THRESHOLD
-        && let Ok(copied) = try_io_uring_copy(source, destination, length)
+        && let Ok(copied) = try_io_uring_copy(source, destination, length, stop)
     {
         return Ok(copied);
     }
     if length >= COPY_FILE_RANGE_THRESHOLD
-        && let Ok(copied) = try_copy_file_range(source, destination, length)
+        && let Ok(copied) = try_copy_file_range(source, destination, length, stop)
     {
         return Ok(copied);
     }
-    copy_file_contents_readwrite_with_buffer(source, destination, length, buffer)
+    copy_file_contents_readwrite_with_buffer(source, destination, length, buffer, stop)
 }
 
 /// Attempts file copy using io_uring batched read/write operations.
@@ -161,7 +193,12 @@ pub fn copy_file_contents_buffered(
 /// - **Linux 5.6+** with `io_uring` feature: Full implementation
 /// - **Other platforms**: Always returns `Unsupported` error
 #[cfg(all(target_os = "linux", feature = "io_uring"))]
-fn try_io_uring_copy(source: &File, destination: &File, length: u64) -> io::Result<u64> {
+fn try_io_uring_copy(
+    source: &File,
+    destination: &File,
+    length: u64,
+    stop: fn() -> bool,
+) -> io::Result<u64> {
     use crate::io_uring::{IoUringConfig, is_io_uring_available};
 
     if !is_io_uring_available() {
@@ -182,7 +219,7 @@ fn try_io_uring_copy(source: &File, destination: &File, length: u64) -> io::Resu
     let mut src_offset: u64 = 0;
     let mut dst_offset: u64 = 0;
 
-    while total_copied < length {
+    while total_copied < length && !stop() {
         let want = ((length - total_copied) as usize).min(buf_size);
 
         let read_entry =
@@ -267,7 +304,12 @@ fn try_io_uring_copy(source: &File, destination: &File, length: u64) -> io::Resu
 
 /// Stub for platforms without io_uring - always returns `Unsupported`.
 #[cfg(not(all(target_os = "linux", feature = "io_uring")))]
-fn try_io_uring_copy(_source: &File, _destination: &File, _length: u64) -> io::Result<u64> {
+fn try_io_uring_copy(
+    _source: &File,
+    _destination: &File,
+    _length: u64,
+    _stop: fn() -> bool,
+) -> io::Result<u64> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "io_uring not available on this platform",
@@ -305,15 +347,19 @@ fn try_io_uring_copy(_source: &File, _destination: &File, _length: u64) -> io::R
 ///
 /// Uses unsafe FFI to call `libc::copy_file_range`. File descriptors must be valid.
 #[cfg(target_os = "linux")]
-fn try_copy_file_range(source: &File, destination: &File, length: u64) -> io::Result<u64> {
+fn try_copy_file_range(
+    source: &File,
+    destination: &File,
+    length: u64,
+    stop: fn() -> bool,
+) -> io::Result<u64> {
     let src_fd = source.as_raw_fd();
     let dst_fd = destination.as_raw_fd();
     let mut total_copied: u64 = 0;
     let mut remaining = length;
 
-    while remaining > 0 {
-        // Limit chunk to i64::MAX so the ssize_t return cannot overflow.
-        let chunk = remaining.min(i64::MAX as u64) as usize;
+    while remaining > 0 && !stop() {
+        let chunk = remaining.min(COPY_FILE_RANGE_CHUNK) as usize;
 
         // SAFETY: File descriptors are valid (derived from &File references).
         // Null offset pointers instruct the syscall to use and update the current
@@ -349,7 +395,12 @@ fn try_copy_file_range(source: &File, destination: &File, length: u64) -> io::Re
 
 /// Stub for non-Linux platforms - always returns `Unsupported`.
 #[cfg(not(target_os = "linux"))]
-fn try_copy_file_range(_source: &File, _destination: &File, _length: u64) -> io::Result<u64> {
+fn try_copy_file_range(
+    _source: &File,
+    _destination: &File,
+    _length: u64,
+    _stop: fn() -> bool,
+) -> io::Result<u64> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "copy_file_range not available on this platform",
@@ -408,6 +459,7 @@ fn copy_file_contents_readwrite_with_buffer(
     destination: &File,
     length: u64,
     buffer: &mut [u8],
+    stop: fn() -> bool,
 ) -> Result<u64, CopyFailure> {
     use std::io::{Read, Write};
 
@@ -416,7 +468,7 @@ fn copy_file_contents_readwrite_with_buffer(
     let mut total = 0u64;
     let mut remaining = length;
 
-    while remaining > 0 {
+    while remaining > 0 && !stop() {
         let to_read = (remaining as usize).min(buffer.len());
         let n = source
             .read(&mut buffer[..to_read])
@@ -635,7 +687,12 @@ mod tests {
         let source = create_temp_file(content).unwrap();
         let mut dest = new_temp_file().unwrap();
 
-        match try_copy_file_range(source.as_file(), dest.as_file(), content.len() as u64) {
+        match try_copy_file_range(
+            source.as_file(),
+            dest.as_file(),
+            content.len() as u64,
+            || false,
+        ) {
             Ok(copied) => {
                 assert_eq!(copied, content.len() as u64);
                 dest.seek(SeekFrom::Start(0)).unwrap();
@@ -655,7 +712,12 @@ mod tests {
         let source = create_temp_file(content).unwrap();
         let dest = new_temp_file().unwrap();
 
-        let result = try_copy_file_range(source.as_file(), dest.as_file(), content.len() as u64);
+        let result = try_copy_file_range(
+            source.as_file(),
+            dest.as_file(),
+            content.len() as u64,
+            || false,
+        );
         assert!(result.is_err());
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Unsupported);
     }
@@ -670,7 +732,7 @@ mod tests {
         let source = create_temp_file(&content).unwrap();
         let mut dest = new_temp_file().unwrap();
 
-        match try_io_uring_copy(source.as_file(), dest.as_file(), size as u64) {
+        match try_io_uring_copy(source.as_file(), dest.as_file(), size as u64, || false) {
             Ok(copied) => {
                 assert_eq!(copied, size as u64);
                 dest.seek(SeekFrom::Start(0)).unwrap();
@@ -690,7 +752,12 @@ mod tests {
         let source = create_temp_file(content).unwrap();
         let dest = new_temp_file().unwrap();
 
-        let result = try_io_uring_copy(source.as_file(), dest.as_file(), content.len() as u64);
+        let result = try_io_uring_copy(
+            source.as_file(),
+            dest.as_file(),
+            content.len() as u64,
+            || false,
+        );
         assert!(result.is_err());
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Unsupported);
     }
@@ -705,9 +772,14 @@ mod tests {
         let mut dest = new_temp_file().unwrap();
         let mut buffer = vec![0u8; 256 * 1024];
 
-        let copied =
-            copy_file_contents_buffered(source.as_file(), dest.as_file(), size as u64, &mut buffer)
-                .unwrap();
+        let copied = copy_file_contents_buffered(
+            source.as_file(),
+            dest.as_file(),
+            size as u64,
+            &mut buffer,
+            || false,
+        )
+        .unwrap();
 
         assert_eq!(copied, size as u64);
         dest.seek(SeekFrom::Start(0)).unwrap();
@@ -726,8 +798,8 @@ mod tests {
         let read_only = File::open(dest.path()).unwrap();
         let mut buffer = vec![0u8; 64];
 
-        let failure =
-            copy_file_contents_buffered(&reader, &read_only, 16, &mut buffer).unwrap_err();
+        let failure = copy_file_contents_buffered(&reader, &read_only, 16, &mut buffer, || false)
+            .unwrap_err();
 
         assert!(matches!(failure, CopyFailure::Write(_)), "{failure:?}");
     }
@@ -744,8 +816,93 @@ mod tests {
         let mut buffer = vec![0u8; 64];
 
         let failure =
-            copy_file_contents_buffered(&write_only, dest.as_file(), 16, &mut buffer).unwrap_err();
+            copy_file_contents_buffered(&write_only, dest.as_file(), 16, &mut buffer, || false)
+                .unwrap_err();
 
         assert!(matches!(failure, CopyFailure::Read(_)), "{failure:?}");
+    }
+
+    /// Lets the copy write one buffer, then stops it.
+    fn stop_at_second_question() -> bool {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        ASKED.fetch_add(1, Ordering::Relaxed) >= 1
+    }
+
+    /// The read/write tier stops between two buffers and says so; a stopped
+    /// copy must never look like a short source.
+    #[test]
+    fn a_stop_between_buffers_is_reported_as_interrupted() {
+        let source = create_temp_file(&[7u8; 4096]).unwrap();
+        let dest = new_temp_file().unwrap();
+        let mut buffer = vec![0u8; 1024];
+
+        let failure = copy_file_contents_buffered(
+            source.as_file(),
+            dest.as_file(),
+            4096,
+            &mut buffer,
+            stop_at_second_question,
+        )
+        .unwrap_err();
+
+        assert!(matches!(failure, CopyFailure::Interrupted), "{failure:?}");
+        assert_eq!(dest.as_file().metadata().unwrap().len(), 1024);
+    }
+
+    /// Every tier asks before it copies: with the stop already set, no size
+    /// class writes a byte.
+    #[test]
+    fn a_stop_before_the_copy_writes_nothing_in_any_tier() {
+        for size in [
+            1024,
+            COPY_FILE_RANGE_THRESHOLD as usize,
+            IO_URING_COPY_THRESHOLD as usize,
+        ] {
+            let source = create_temp_file(&vec![7u8; size]).unwrap();
+            let dest = new_temp_file().unwrap();
+            let mut buffer = vec![0u8; 1024];
+
+            let failure = copy_file_contents_buffered(
+                source.as_file(),
+                dest.as_file(),
+                size as u64,
+                &mut buffer,
+                || true,
+            )
+            .unwrap_err();
+
+            assert!(
+                matches!(failure, CopyFailure::Interrupted),
+                "{size}: {failure:?}"
+            );
+            assert_eq!(dest.as_file().metadata().unwrap().len(), 0, "{size}");
+        }
+    }
+
+    /// A stop that arrives after the last byte does not spoil a complete copy.
+    #[test]
+    fn a_complete_copy_is_not_reported_as_interrupted() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        fn stop_after_the_only_buffer() -> bool {
+            static ASKED: AtomicUsize = AtomicUsize::new(0);
+            ASKED.fetch_add(1, Ordering::Relaxed) >= 1
+        }
+
+        let source = create_temp_file(&[7u8; 1024]).unwrap();
+        let dest = new_temp_file().unwrap();
+        let mut buffer = vec![0u8; 1024];
+
+        let copied = copy_file_contents_buffered(
+            source.as_file(),
+            dest.as_file(),
+            1024,
+            &mut buffer,
+            stop_after_the_only_buffer,
+        )
+        .unwrap();
+
+        assert_eq!(copied, 1024);
     }
 }

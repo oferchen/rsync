@@ -370,7 +370,11 @@ impl CopyContext<'_> {
     /// touch_up_dirs(); generator.c:3084 fix_dir_perms restores the real
     /// mode; generator.c:3279 need_retouch_dir_times = preserve_mtimes &&
     /// !omit_dir_times.
-    pub(super) fn touch_up_dirs(&mut self) {
+    ///
+    /// # Errors
+    ///
+    /// Stops before the next directory once a shutdown signal has arrived.
+    pub(super) fn touch_up_dirs(&mut self) -> Result<(), LocalCopyError> {
         let mut dirs = std::mem::take(&mut self.deferred_ops.finalized_dirs);
         let metadata_options = self.metadata_options();
         let preserve_times = metadata_options.times() && !self.omit_dir_times_enabled();
@@ -391,6 +395,7 @@ impl CopyContext<'_> {
                 .cmp(&a.path.components().count())
         });
         for dir in dirs {
+            self.check_shutdown()?;
             // Reinstate the real (restricted) directory mode last, after every
             // deferred deletion/update ran while the directory was kept
             // writable. This runs regardless of the mtime gating above.
@@ -416,6 +421,7 @@ impl CopyContext<'_> {
                 let _ = ::metadata::set_directory_mtime(&dir.path, mtime, &metadata_options);
             }
         }
+        Ok(())
     }
 
     /// Changes the mode of a directory that may have been replaced since it was

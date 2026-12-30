@@ -79,6 +79,9 @@ impl CopyContext<'_> {
     /// placed successfully. The wording matches upstream byte-for-byte:
     /// `backed up <fname> to <buf>`.
     ///
+    /// Returns whether a backup was made; `false` also covers an entry that
+    /// vanished or that upstream's `make_backup()` skips.
+    ///
     /// `Ok` lets the caller remove or replace `destination`, so it means that
     /// the backup exists, that upstream makes none for this entry, or that
     /// `destination` itself is gone. "Not found" about the backup side is an
@@ -93,14 +96,14 @@ impl CopyContext<'_> {
         file_type: impl Into<fast_io::EntryFileType>,
         prefer_rename: bool,
         role: &'static str,
-    ) -> Result<(), LocalCopyError> {
+    ) -> Result<bool, LocalCopyError> {
         if !self.options.backup_enabled() || self.mode.is_dry_run() {
-            return Ok(());
+            return Ok(false);
         }
 
         let file_type: fast_io::EntryFileType = file_type.into();
         if file_type.is_dir() {
-            return Ok(());
+            return Ok(false);
         }
 
         // Always derive the relative path from destination/destination_root
@@ -140,7 +143,7 @@ impl CopyContext<'_> {
         // escaping symlink in the backup area and returns successfully, so the
         // cross-device check further down is never consulted.
         if self.backup_refused_by_safe_links(destination, file_type) {
-            return Ok(());
+            return Ok(false);
         }
 
         let clear_stale_backup = || {
@@ -161,7 +164,7 @@ impl CopyContext<'_> {
         } else {
             match create_backup_hard_link(destination, &backup_path) {
                 Ok(()) => Some(BackupStrategy::HardLink),
-                Err(error) if is_vanished(&error, destination) => return Ok(()),
+                Err(error) if is_vanished(&error, destination) => return Ok(false),
                 // upstream: backup.c:857-870 - a stale backup entry is
                 // removed and the hard link retried once.
                 Err(error) if is_stale_backup_conflict(&error) => {
@@ -190,7 +193,7 @@ impl CopyContext<'_> {
         } else {
             match backup_rename(destination, &backup_path) {
                 Ok(()) => BackupStrategy::Rename,
-                Err(error) if is_vanished(&error, destination) => return Ok(()),
+                Err(error) if is_vanished(&error, destination) => return Ok(false),
                 // upstream: backup.c:857-870 - link_or_rename failing with EEXIST or
                 // EISDIR is recoverable: lstat the target and call delete_item with
                 // DEL_RECURSE, then retry. EISDIR fires when the backup-dir already
@@ -214,7 +217,7 @@ impl CopyContext<'_> {
                     // this alongside the fast-path check above; both go through the
                     // one predicate so they cannot implement different rules.
                     if self.backup_refused_by_safe_links(destination, file_type) {
-                        return Ok(());
+                        return Ok(false);
                     }
                     match copy_entry_to_backup(
                         destination,
@@ -233,7 +236,7 @@ impl CopyContext<'_> {
                         // neither backed up as a device/special (gates off) nor a
                         // symlink is skipped; make_backup returns 3 and leaves no
                         // backup, so emit no trace and no "backed up" notice.
-                        None => return Ok(()),
+                        None => return Ok(false),
                     }
                 }
                 Err(error) => return Err(failed(error)),
@@ -342,7 +345,7 @@ impl CopyContext<'_> {
             backup_rel.display()
         );
 
-        Ok(())
+        Ok(true)
     }
 
     /// Backs up an entry the generator is about to replace with a new symlink,

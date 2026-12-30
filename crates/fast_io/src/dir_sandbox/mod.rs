@@ -93,7 +93,7 @@ pub use at_syscalls::{
     open_basis_via_sandbox_or_fallback, open_dir_beneath,
     open_inplace_output_via_sandbox_or_fallback, open_write_via_sandbox_or_fallback, openat,
     openat_via_sandbox_or_fallback, read_dir_via_sandbox_or_fallback, readlinkat,
-    readlinkat_via_sandbox_or_fallback, recursive_unlinkat,
+    readlinkat_via_sandbox_or_fallback, recursive_unlinkat, recursive_unlinkat_until,
     recursive_unlinkat_via_sandbox_or_fallback, renameat, renameat_via_sandbox_or_fallback,
     secure_chmod_at, secure_chmod_at_dirfd, secure_chown_at, secure_chown_at_dirfd,
     secure_utimes_at, secure_utimes_at_dirfd, stat_via_sandbox_or_fallback, symlinkat,

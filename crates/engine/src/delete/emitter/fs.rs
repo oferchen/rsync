@@ -367,7 +367,7 @@ impl DeleteFs for RealDeleteFs {
     #[cfg(unix)]
     fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
         DELETE_CONFINEMENT
-            .remove_dir_all_at(path, self.am_root)
+            .remove_dir_all_at_until(path, self.am_root, fast_io::signal::shutdown_requested)
             .map(|_residue| ())
     }
 
@@ -411,7 +411,12 @@ impl DeleteFs for RealDeleteFs {
         // `parent_fd` with O_DIRECTORY | O_NOFOLLOW so a symlink at the
         // root is refused and the kernel anchors every per-entry
         // `unlinkat` on the descent dirfd.
-        fast_io::recursive_unlinkat(parent_fd, name, self.am_root)
+        fast_io::recursive_unlinkat_until(
+            parent_fd,
+            name,
+            self.am_root,
+            fast_io::signal::shutdown_requested,
+        )
     }
 }
 

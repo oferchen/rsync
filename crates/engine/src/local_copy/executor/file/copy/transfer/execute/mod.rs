@@ -384,6 +384,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
     let backup_made = redoing
         && (inplace_enabled
             || (partial_enabled && context.options().partial_directory_path().is_none()));
+    let mut older_backup_replaced = false;
     if let Some(existing) = existing_metadata
         && !backup_made
     {
@@ -414,21 +415,22 @@ pub(in crate::local_copy) fn execute_transfer_once(
         } else {
             // upstream: rsync.c:957 - `make_backup(fname, False)` tries a
             // hard link into the backup area before renaming.
-            if let Err(error) = context.backup_existing_entry(
+            match context.backup_existing_entry(
                 destination,
                 relative,
                 existing.file_type(),
                 false,
                 "receiver",
             ) {
-                if context.delay_updates_enabled() {
+                Ok(made) => older_backup_replaced = made,
+                Err(error) if context.delay_updates_enabled() => {
                     context.settle_delayed_backup(error)?;
                     return Ok(TransferOutcome::Complete);
                 }
                 // upstream: rsync.c:958-959 - `if (!ok)
                 // exit_cleanup(RERR_FILEIO)`; the walk's
                 // `report_commit_failure()` turns the tagged error into it.
-                return Err(error);
+                Err(error) => return Err(error),
             }
             // When a rename moved the basis file, delta transfer must read
             // matched blocks from the backup location. The delta signature is
@@ -938,6 +940,18 @@ pub(in crate::local_copy) fn execute_transfer_once(
             .as_ref()
             .and_then(DestinationWriteGuard::pending_promotion),
     );
+    // The backup above has already replaced the older one. Stopping now would
+    // lose that one although the file was not updated, so the kernel copy of
+    // this file runs to its end and the run stops before its next change.
+    // upstream: rsync.c:956-962 finish_transfer() makes the backup after the
+    // copy; once #9077 does that here too, this exception goes (#9328).
+    let kernel_stop: fn() -> bool = if older_backup_replaced {
+        || false
+    } else {
+        fast_io::signal::shutdown_requested
+    };
+    #[cfg(test)]
+    crate::local_copy::overrides::run_content_copy_hook(destination);
     let copy_result = context.copy_file_contents(
         &mut reader,
         &mut writer,
@@ -954,6 +968,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
         preallocated_len,
         start,
         basis_role,
+        kernel_stop,
     );
     // upstream: receiver.c:696-704 - "inplace: New data could be shorter than
     // old data." Only a copy that ran to its end is cut, so an interrupted one
@@ -1020,7 +1035,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
                 return Ok(TransferOutcome::SourceChanged);
             }
 
-            if let Err(timeout_error) = context.enforce_timeout() {
+            if let Err(timeout_error) = context.enforce_time_limits() {
                 drop(writer_for_metadata.take());
                 if let Some(guard) = guard.take() {
                     guard.abort();
@@ -1184,7 +1199,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
         .with_creation(!is_reference_copy && !destination_previously_existed),
     );
 
-    if let Err(timeout_error) = context.enforce_timeout() {
+    if let Err(timeout_error) = context.enforce_time_limits() {
         drop(writer_for_metadata.take());
         if existing_metadata.is_none() {
             remove_incomplete_destination(destination);

@@ -85,8 +85,14 @@ impl CopyContext<'_> {
     pub(super) fn flush_deferred_updates(&mut self) -> Result<(), LocalCopyError> {
         let updates = std::mem::take(&mut self.deferred_ops.updates);
         for update in updates {
+            // A stop leaves the remaining updates in the staging directory:
+            // their guards keep a completed file where it was staged.
+            // upstream: receiver.c:746 handle_delayed_updates() renames one
+            // file at a time.
+            self.check_shutdown()?;
             self.finalize_deferred_update(update)?;
         }
+        self.check_shutdown()?;
 
         // Remove empty `.~tmp~` staging directories after all deferred files
         // have been moved to their final locations. This covers both updates

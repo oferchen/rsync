@@ -710,8 +710,10 @@ fn emit_log_output(params: EmitLogOutputParams<'_>) -> io::Result<()> {
     // `sent %s bytes  received %s bytes  total size %s` via `big_num()`
     // (plain digits, inums.h:19-23) at log.c:1224-1229. A `-v`/`--stats` run
     // raises STATS >= 1 and mirrors the FINFO trailer into the log instead
-    // (rendered by emit_transfer_summary above).
-    if verbosity == 0 && stats_level == 0 {
+    // (rendered by emit_transfer_summary above). A run that a signal ended has
+    // an exit code, which opens the gate at every STATS level, and the sender
+    // writes the totals for it too (log.c:1220).
+    if summary.interrupted() || (verbosity == 0 && stats_level == 0) {
         writeln!(
             log.file,
             "sent {} bytes  received {} bytes  total size {}",

@@ -778,7 +778,8 @@ impl CopyContext<'_> {
     /// Copies file contents from `reader` to `writer`, dispatching to a delta,
     /// sparse, or plain streaming path depending on the arguments. Reports
     /// progress to the observer and enforces the bandwidth limiter and
-    /// inactivity timeout along the way.
+    /// inactivity timeout along the way. `kernel_stop` is what may end the
+    /// whole-file kernel copy early; every other path polls the shutdown flag.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn copy_file_contents(
         &mut self,
@@ -797,6 +798,7 @@ impl CopyContext<'_> {
         preallocated_len: u64,
         start: Instant,
         basis: DeltaBasis,
+        kernel_stop: fn() -> bool,
     ) -> Result<FileCopyOutcome, LocalCopyError> {
         if let Some(index) = delta {
             return self.copy_file_contents_with_delta(
@@ -866,6 +868,7 @@ impl CopyContext<'_> {
                 writer,
                 expected_remaining,
                 buffer,
+                kernel_stop,
             )
             .map_err(|failure| match failure {
                 fast_io::copy_file_range::CopyFailure::Read(error) => {
@@ -874,6 +877,7 @@ impl CopyContext<'_> {
                 fast_io::copy_file_range::CopyFailure::Write(error) => {
                     LocalCopyError::destination_write("copy file", destination, error)
                 }
+                fast_io::copy_file_range::CopyFailure::Interrupted => LocalCopyError::interrupted(),
             })?;
             // A short return here is the kernel telling us the source ran out
             // early - the same condition upstream's read loop reports.

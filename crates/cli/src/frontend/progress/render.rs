@@ -261,7 +261,11 @@ pub(crate) fn emit_transfer_summary(
     pending: &mut PendingDiagnostics,
 ) -> io::Result<()> {
     let events = summary.events();
-    let stats_on = stats_level > 0;
+    // upstream: rsync.c:896 sig_int() - a run a signal ended prints the rows of
+    // what it did and no statistics.
+    let interrupted = summary.interrupted();
+    let stats_on = stats_level > 0 && !interrupted;
+    let totals_on = stats_on || (verbosity > 0 && !interrupted);
 
     // upstream: flist.c:2848-2852 - both banners are written at the *start* of
     // `send_file_list()`, before any entry is listed, so this has to precede the
@@ -305,7 +309,7 @@ pub(crate) fn emit_transfer_summary(
                 stats_level,
                 show_copy_method,
             )?;
-        } else if verbosity > 0 {
+        } else if totals_on {
             if wrote_listing {
                 writeln!(writer)?;
             }
@@ -390,13 +394,13 @@ pub(crate) fn emit_transfer_summary(
             || (verbosity == 0 && name_enabled && !progress_rendered)
             || (has_deletions && info_gte(InfoFlag::Del, 1) && !progress_rendered));
 
-    if formatted_rendered && (emit_verbose_listing || stats_on || verbosity > 0) {
+    if formatted_rendered && (emit_verbose_listing || totals_on) {
         writeln!(writer)?;
     }
 
     // A live name listing interleaves with the progress lines, so the two form
     // one per-file block whose separator comes after the `total:` line below.
-    if progress_rendered && !live.listing && (emit_verbose_listing || stats_on || verbosity > 0) {
+    if progress_rendered && !live.listing && (emit_verbose_listing || totals_on) {
         writeln!(writer)?;
     }
 
@@ -432,7 +436,7 @@ pub(crate) fn emit_transfer_summary(
     // is what puts it at upstream's position (after the name list, before the
     // summary trailer) instead of dead-last through the deferred diagnostic
     // flush.
-    if delta_notice.emit_total {
+    if delta_notice.emit_total && !interrupted {
         writeln!(
             writer,
             "total: matches={}  hash_hits={}  false_alarms={} data={}",
@@ -451,7 +455,7 @@ pub(crate) fn emit_transfer_summary(
     // (verbose 0, no stats level) - correctly print no trailer. A plain
     // `-v` sets verbose>0 (upstream also raises STATS to 1) and does show it.
     let _ = suppress_updated_only_totals;
-    let emit_trailer_totals = !stats_on && verbosity > 0;
+    let emit_trailer_totals = totals_on && !stats_on;
 
     // upstream: main.c:454/490 - `output_summary()` unconditionally emits a
     // leading `rprintf(FCLIENT, "\n")` before both the STATS>=2 detail block and
@@ -1745,11 +1749,26 @@ mod tests {
     /// Renders the summary trailer for an empty (default) transfer at the given
     /// stats level with the requested `--dry-run` / `--only-write-batch` flags.
     fn render_summary(level: u8, dry_run: bool, only_write_batch: bool) -> String {
-        let summary = ClientSummary::default();
+        render_totals_of(
+            &ClientSummary::default(),
+            0,
+            level,
+            dry_run,
+            only_write_batch,
+        )
+    }
+
+    fn render_totals_of(
+        summary: &ClientSummary,
+        verbosity: u8,
+        level: u8,
+        dry_run: bool,
+        only_write_batch: bool,
+    ) -> String {
         let mut out = Vec::new();
         emit_transfer_summary(
-            &summary,
-            0,     // verbosity
+            summary,
+            verbosity,
             None,  // progress_mode
             level, // stats_level
             LiveRendered::default(),
@@ -1773,6 +1792,24 @@ mod tests {
         )
         .expect("emit_transfer_summary writes to an in-memory buffer");
         String::from_utf8(out).expect("output is valid UTF-8")
+    }
+
+    /// WHY: a script that sees `total size is` takes the run for complete.
+    /// upstream: rsync.c:896 sig_int() ends the run before output_summary().
+    #[test]
+    fn an_interrupted_run_prints_no_totals() {
+        let mut summary = ClientSummary::default();
+        for (verbosity, level) in [(1, 0), (0, 1), (0, 2), (2, 2)] {
+            let complete = render_totals_of(&summary, verbosity, level, false, false);
+            assert!(complete.contains("total size is"), "{complete:?}");
+        }
+        summary.set_interrupted();
+        for (verbosity, level) in [(1, 0), (0, 1), (0, 2), (2, 2)] {
+            assert_eq!(
+                render_totals_of(&summary, verbosity, level, false, false),
+                ""
+            );
+        }
     }
 
     #[test]

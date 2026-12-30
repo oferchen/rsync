@@ -70,6 +70,8 @@ pub struct ClientSummary {
     /// Whether the events came from a local copy that recursed incrementally,
     /// which decides how upstream interleaves their lines.
     incremental_listing: bool,
+    /// Whether a signal ended the run, so only its rows are printed.
+    interrupted: bool,
 }
 
 /// Newest protocol version, used as default for local copies.
@@ -83,6 +85,7 @@ impl Default for ClientSummary {
             io_error_exit_code: None,
             protocol_version: DEFAULT_PROTOCOL_VERSION,
             incremental_listing: false,
+            interrupted: false,
         }
     }
 }
@@ -108,6 +111,7 @@ impl ClientSummary {
             io_error_exit_code: None,
             protocol_version: DEFAULT_PROTOCOL_VERSION,
             incremental_listing: false,
+            interrupted: false,
         }
     }
 
@@ -119,6 +123,7 @@ impl ClientSummary {
             io_error_exit_code: None,
             protocol_version: DEFAULT_PROTOCOL_VERSION,
             incremental_listing: false,
+            interrupted: false,
         }
     }
 
@@ -136,6 +141,7 @@ impl ClientSummary {
             io_error_exit_code: None,
             protocol_version,
             incremental_listing: false,
+            interrupted: false,
         }
     }
 
@@ -526,6 +532,19 @@ impl ClientSummary {
     /// Records that a local copy recursed incrementally.
     pub(crate) fn set_incremental_listing(&mut self, incremental: bool) {
         self.incremental_listing = incremental;
+    }
+
+    /// Records that a signal ended the run before its last entry.
+    #[doc(hidden)]
+    pub fn set_interrupted(&mut self) {
+        self.interrupted = true;
+    }
+
+    /// Whether a signal ended the run: its events are what was done until
+    /// then, and it has no statistics to print.
+    #[must_use]
+    pub const fn interrupted(&self) -> bool {
+        self.interrupted
     }
 
     /// Returns the events in the order upstream prints their lines.

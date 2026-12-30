@@ -419,8 +419,35 @@ pub fn recursive_unlinkat(
     leaf: &OsStr,
     am_root: bool,
 ) -> io::Result<UnlinkResidue> {
+    recursive_unlinkat_until(parent_dirfd, leaf, am_root, || false)
+}
+
+/// [`recursive_unlinkat`] that asks `stop` before each change and leaves the
+/// rest of the tree in place once it answers `true`.
+///
+/// upstream: `delete.c:151-241 delete_dir_contents()` removes one entry at a
+/// time, so the signal that ends the process (`rsync.c:896 sig_int()`) leaves
+/// the entries it had not reached.
+///
+/// # Errors
+///
+/// As [`recursive_unlinkat`], plus
+/// [`shutdown_error`](crate::signal::shutdown_error) for a stopped descent.
+pub fn recursive_unlinkat_until(
+    parent_dirfd: BorrowedFd<'_>,
+    leaf: &OsStr,
+    am_root: bool,
+    stop: fn() -> bool,
+) -> io::Result<UnlinkResidue> {
     let mut visited: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
-    recursive_unlinkat_inner(parent_dirfd, leaf, am_root, &mut visited, false)
+    recursive_unlinkat_inner(parent_dirfd, leaf, am_root, &mut visited, false, stop)
+}
+
+fn stop_point(stop: fn() -> bool) -> io::Result<()> {
+    if stop() {
+        return Err(crate::signal::shutdown_error());
+    }
+    Ok(())
 }
 
 /// Caches the process effective uid (`geteuid(2)` never changes for the
@@ -479,13 +506,17 @@ fn grant_owner_write_with(
 /// each descent level so a `(dev, ino)` we have already entered aborts
 /// the recursion with `ELOOP`. `nested` is set for every level below the
 /// public entry point, whose own final `rmdir` failure the caller reports.
+/// `stop` is asked before the directory is entered, before each child and
+/// before the `rmdir`.
 fn recursive_unlinkat_inner(
     parent_dirfd: BorrowedFd<'_>,
     leaf: &OsStr,
     am_root: bool,
     visited: &mut std::collections::HashSet<(u64, u64)>,
     nested: bool,
+    stop: fn() -> bool,
 ) -> io::Result<UnlinkResidue> {
+    stop_point(stop)?;
     // Step 1: open the descent root with O_DIRECTORY | O_NOFOLLOW so a
     // symlink at the leaf is refused (`ELOOP`) rather than followed.
     let listing_handle = match openat(
@@ -551,13 +582,14 @@ fn recursive_unlinkat_inner(
         if name.as_bytes() == b"." || name.as_bytes() == b".." {
             continue;
         }
+        stop_point(stop)?;
         let child_meta = match fstatat_nofollow(dirfd, &name) {
             Ok(meta) => meta,
             Err(err) if err.raw_os_error() == Some(libc::ENOENT) => continue,
             Err(err) => return Err(err),
         };
         if child_meta.is_dir() {
-            let child = recursive_unlinkat_inner(dirfd, &name, am_root, visited, true)?;
+            let child = recursive_unlinkat_inner(dirfd, &name, am_root, visited, true, stop)?;
             had_errors |= child.had_errors;
             failures.extend(child.failures.into_iter().map(|failure| UnlinkFailure {
                 path: Path::new(leaf).join(failure.path),
@@ -577,6 +609,7 @@ fn recursive_unlinkat_inner(
     // parent. Some filesystems (notably NFS) reject `unlinkat(.., AT_REMOVEDIR)`
     // while the target is still open through a separate fd.
     drop(dir_handle);
+    stop_point(stop)?;
 
     // Step 5: rmdir the now-empty directory. ENOENT is idempotent success
     // (matches upstream `delete_item` line 201-206). ENOTEMPTY means an

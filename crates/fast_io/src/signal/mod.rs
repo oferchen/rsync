@@ -92,6 +92,15 @@ pub fn shutdown_error() -> io::Error {
     io::Error::other(SignalShutdown)
 }
 
+/// Reports whether `error` is the [`shutdown_error`] of a stopped operation,
+/// so a caller that steps over failed entries can tell a stop from a failure.
+#[must_use]
+pub fn is_shutdown_error(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<SignalShutdown>())
+}
+
 #[cfg(unix)]
 mod wake;
 #[cfg(unix)]
@@ -106,3 +115,21 @@ pub use unix::install_signal_handler;
 mod stub;
 #[cfg(not(unix))]
 pub use stub::install_signal_handler;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only the typed error is a stop: another error with the same text, or an
+    /// `EINTR`, is a failure of the entry it belongs to.
+    #[test]
+    fn only_the_shutdown_error_is_recognised_as_one() {
+        assert!(is_shutdown_error(&shutdown_error()));
+        assert!(!is_shutdown_error(&io::Error::other(
+            SignalShutdown.to_string()
+        )));
+        assert!(!is_shutdown_error(&io::Error::from(
+            io::ErrorKind::Interrupted
+        )));
+    }
+}

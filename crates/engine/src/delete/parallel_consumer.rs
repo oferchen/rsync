@@ -54,7 +54,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 
 use super::cohort_batcher::{CohortBatch, CohortBatcher};
-use super::emitter::{DeleteFailure, DeleteFs, EmitterErrorPolicy};
+use super::emitter::{DeleteFailure, DeleteFs, EmitterErrorPolicy, stop_on_shutdown};
 use super::plan::DeleteEntryKind;
 use super::reorder_buffer::{DeleteCohortKey, DeleteOperation, ReorderBufferError};
 use protocol::DeleteStats;
@@ -88,6 +88,8 @@ pub struct ParallelDrainOutcome<F: DeleteFs> {
     /// Entries the run could not remove, in cohort order, for the caller to
     /// report.
     pub failures: Vec<DeleteFailure>,
+    /// A shutdown signal ended the run before its last op.
+    pub stopped: bool,
 }
 
 /// Cohort-coordinated parallel `DeleteEmitter` consumer.
@@ -349,6 +351,7 @@ impl<F: DeleteFs + Sync + Send + 'static> ParallelDeleteEmitter<F> {
             io_error: summary.io_error,
             exit_code,
             failures: summary.failures,
+            stopped: summary.stopped,
         })
     }
 }
@@ -367,6 +370,7 @@ struct ConsumerSummary {
     stats: DeleteStats,
     io_error: i32,
     failures: Vec<DeleteFailure>,
+    stopped: bool,
 }
 
 fn consumer_loop<F: DeleteFs + Sync + Send>(
@@ -405,6 +409,9 @@ fn consumer_loop<F: DeleteFs + Sync + Send>(
                 sandbox_root_ref,
                 &mut summary,
             )?;
+            if summary.stopped {
+                return Ok(summary);
+            }
         }
     }
 }
@@ -491,6 +498,9 @@ fn dispatch_cohort<F: DeleteFs + Sync + Send>(
         .collect();
     for (result, op) in results.into_iter().zip(ops) {
         match result {
+            // A stopped removal is not a failed one; the ops that finished
+            // before the stop still count.
+            Err(err) if fast_io::signal::is_shutdown_error(&err) => summary.stopped = true,
             Ok((kind, had_errors, failures)) => {
                 summary.failures.extend(failures);
                 increment_stat(&mut summary.stats, kind);
@@ -540,6 +550,7 @@ fn dispatch_one<F: DeleteFs>(
     op: &DeleteOperation,
     parent_fd: Option<std::os::fd::BorrowedFd<'_>>,
 ) -> io::Result<Dispatched> {
+    stop_on_shutdown()?;
     let leaf = op.leaf.as_os_str();
     let clean = |()| (false, Vec::new());
     let (had_errors, failures) = match (op.kind, parent_fd) {
@@ -559,6 +570,7 @@ fn dispatch_one<F: DeleteFs>(
 
 #[cfg(not(unix))]
 fn dispatch_one<F: DeleteFs>(fs: &F, op: &DeleteOperation) -> io::Result<Dispatched> {
+    stop_on_shutdown()?;
     match op.kind {
         DeleteEntryKind::File => fs.unlink_file(&op.path)?,
         DeleteEntryKind::Dir => dispatch_dir(fs, &op.path)?,
@@ -683,6 +695,26 @@ mod tests {
         assert_eq!(outcome.stats.files, 0);
         assert_eq!(outcome.io_error, 0);
         assert_eq!(outcome.exit_code, 0);
+    }
+
+    /// upstream: rsync.c:896 sig_int() ends the generator between two
+    /// deletions; the ops not yet started are neither run nor failed.
+    #[test]
+    fn a_raised_shutdown_flag_dispatches_nothing() {
+        let log: &'static RecordingDeleteFs = Box::leak(Box::new(RecordingDeleteFs::new()));
+        let emitter = ParallelDeleteEmitter::new(log);
+        emitter
+            .enqueue_cohort(key("dir0"), 0, vec![op("a"), op("b")])
+            .unwrap();
+        emitter.mark_producers_done();
+        fast_io::signal::mark_shutdown();
+        let result = emitter.run();
+        fast_io::signal::reset_shutdown_for_testing();
+
+        let outcome = result.expect("a stop is not an error");
+        assert!(outcome.stopped);
+        assert!(log.events().is_empty());
+        assert!(outcome.failures.is_empty());
     }
 
     /// Single-cohort path: a sealed cohort with three ops

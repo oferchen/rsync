@@ -104,7 +104,7 @@ impl LocalCopyError {
     }
 
     /// Attaches the report of a run that finished every entry but still owes a
-    /// non-zero exit code.
+    /// non-zero exit code, or of an interrupted run up to the signal.
     ///
     /// upstream: `cleanup.c:229-237` derives the exit code from `io_error` and
     /// `got_xfer_error` only after the transfer, its itemize lines and its
@@ -116,7 +116,8 @@ impl LocalCopyError {
     }
 
     /// Returns the report of the completed run this error is the exit status
-    /// of, or `None` when the error aborted the transfer.
+    /// of, or of an interrupted run ([`LocalCopyErrorKind::Interrupted`]) up to
+    /// the signal. `None` when another error aborted the transfer.
     #[must_use]
     pub fn completed_report(&self) -> Option<&LocalCopyReport> {
         self.completed.as_deref()

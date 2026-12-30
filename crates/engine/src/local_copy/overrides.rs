@@ -98,6 +98,48 @@ pub(super) fn open_alt_basis(source: &super::executor::AltCopySource) -> io::Res
 }
 
 #[cfg(test)]
+thread_local! {
+    static CONTENT_COPY_HOOK: RefCell<Option<Box<AltBasisOpenHookFn>>> =
+        const { RefCell::new(None) };
+}
+
+/// Runs `action` with `hook` called with the destination just before each
+/// file's content is copied, after its backup was made.
+#[cfg(test)]
+pub(crate) fn with_content_copy_hook<F, R>(hook: F, action: impl FnOnce() -> R) -> R
+where
+    F: Fn(&Path) + 'static,
+{
+    struct ResetGuard;
+
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            CONTENT_COPY_HOOK.with(|cell| {
+                cell.replace(None);
+            });
+        }
+    }
+
+    CONTENT_COPY_HOOK.with(|cell| {
+        cell.replace(Some(Box::new(hook)));
+    });
+    let guard = ResetGuard;
+    let result = action();
+    drop(guard);
+    result
+}
+
+/// Calls the hook of [`with_content_copy_hook`], if one is set.
+#[cfg(test)]
+pub(super) fn run_content_copy_hook(destination: &Path) {
+    CONTENT_COPY_HOOK.with(|cell| {
+        if let Some(hook) = cell.borrow().as_ref() {
+            hook(destination);
+        }
+    });
+}
+
+#[cfg(test)]
 pub(crate) fn with_hard_link_override<F, R>(override_fn: F, action: impl FnOnce() -> R) -> R
 where
     F: Fn(&Path, &Path) -> io::Result<()> + 'static,

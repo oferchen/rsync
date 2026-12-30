@@ -177,9 +177,21 @@ impl<'a> CopyContext<'a> {
         self.last_progress = Instant::now();
     }
 
-    /// Returns an error if the inactivity timeout or wall-clock deadline has
-    /// been exceeded.
+    /// Returns an error if a shutdown signal has arrived, or if the inactivity
+    /// timeout or wall-clock deadline has been exceeded.
+    ///
+    /// Every entry of the walk passes here before its first change, so this is
+    /// also where a stopped run ends between two entries.
     pub(super) fn enforce_timeout(&mut self) -> Result<(), LocalCopyError> {
+        self.check_shutdown()?;
+        self.enforce_time_limits()
+    }
+
+    /// The timeout half of [`Self::enforce_timeout`], for a file whose data is
+    /// already complete: a signal that arrives there lets the file land, as
+    /// upstream's receiver does within the 400 ms `rsync.c:896 sig_int()`
+    /// gives it, and stops the run before the next entry.
+    pub(super) fn enforce_time_limits(&self) -> Result<(), LocalCopyError> {
         if let Some(limit) = self.timeout
             && self.last_progress.elapsed() > limit
         {

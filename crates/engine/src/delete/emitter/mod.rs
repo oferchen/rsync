@@ -366,6 +366,24 @@ impl<F: DeleteFs> DeleteEmitter<F> {
         }
     }
 
+    /// [`Self::emit_all`] that ends normally at a shutdown signal and returns
+    /// whether one stopped it. What was removed and what failed until then
+    /// stays in the emitter.
+    ///
+    /// upstream: `delete.c:374-375` - `delete_item()` has printed each failure
+    /// by the time `rsync.c:896 sig_int()` ends the generator.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::emit_all`], without the shutdown error.
+    pub(crate) fn emit_until_stopped(&mut self) -> io::Result<bool> {
+        match self.emit_all() {
+            Ok(()) => Ok(false),
+            Err(err) if fast_io::signal::is_shutdown_error(&err) => Ok(true),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Walks one published plan, dispatching each entry under the
     /// configured [`EmitterErrorPolicy`]. Used by both the top-level
     /// drain and the ENOTEMPTY recursive fallback so a nested directory
@@ -381,6 +399,7 @@ impl<F: DeleteFs> DeleteEmitter<F> {
         #[cfg(unix)]
         let parent_handle = self.open_plan_dirfd(&plan.directory);
         for entry in &plan.extras {
+            stop_on_shutdown()?;
             let full = plan.directory.join(&entry.name);
             #[cfg(unix)]
             let parent_fd = parent_handle.as_ref().map(std::os::fd::AsFd::as_fd);
@@ -471,6 +490,9 @@ impl<F: DeleteFs> DeleteEmitter<F> {
                 Self::increment_stat(&mut self.stats, kind);
                 self.record_cohort_dispatch(path, kind, cohort);
             }
+            // A stopped removal is not a failed one: the entry stays because
+            // the run ends, so nothing is counted or reported for it.
+            Err(err) if fast_io::signal::is_shutdown_error(&err) => return Err(err),
             Err(err) => {
                 if is_not_empty(&err) {
                     // The directory still holds entries after the recursive
@@ -590,6 +612,7 @@ impl<F: DeleteFs> DeleteEmitter<F> {
     ) -> io::Result<()> {
         if let Some(plan) = self.plans.take(path) {
             self.drain_contents(&plan)?;
+            stop_on_shutdown()?;
             return match parent_fd {
                 Some(fd) => self.fs.rmdir_at(fd, leaf),
                 None => self.fs.rmdir(path),
@@ -631,6 +654,7 @@ impl<F: DeleteFs> DeleteEmitter<F> {
     fn dispatch_dir(&mut self, path: &Path) -> io::Result<()> {
         if let Some(plan) = self.plans.take(path) {
             self.drain_contents(&plan)?;
+            stop_on_shutdown()?;
             return self.fs.rmdir(path);
         }
         self.fs.remove_dir_all(path)
@@ -661,6 +685,17 @@ impl<F: DeleteFs> DeleteEmitter<F> {
             DeleteEntryKind::Special => stats.specials = stats.specials.saturating_add(1),
         }
     }
+}
+
+/// Ends the pass before its next change once a shutdown signal has arrived.
+///
+/// upstream: `rsync.c:896 sig_int()` ends the generator between two
+/// `delete_item()` calls.
+pub(crate) fn stop_on_shutdown() -> io::Result<()> {
+    if fast_io::signal::shutdown_requested() {
+        return Err(fast_io::signal::shutdown_error());
+    }
+    Ok(())
 }
 
 /// `true` if the error reports the directory is not empty. Handles both

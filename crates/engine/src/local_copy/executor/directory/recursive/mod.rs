@@ -562,6 +562,7 @@ fn copy_directory_recursive_inner(
         if directory_ready.get() {
             return Ok(());
         }
+        context.check_shutdown()?;
 
         if list_only {
             directory_ready.set(true);
@@ -695,6 +696,7 @@ fn copy_directory_recursive_inner(
         }
         record_directory_completion(context, creation_record_pending, None);
         if !context.mode().is_dry_run() {
+            context.check_shutdown()?;
             apply_metadata(context)?;
         }
         // A failed enumeration still has to reach the caller as an I/O error
@@ -732,7 +734,9 @@ fn copy_directory_recursive_inner(
     // --delete-before sweep runs before generate_files() touches any directory,
     // so it lists and unlinks under the destination's pre-transfer modes; the
     // set_file_attrs() chmod and owner-rwx raise below must not precede it.
+    context.check_shutdown()?;
     apply_pre_transfer_deletions(context, destination, relative, &plan)?;
+    context.check_shutdown()?;
 
     // upstream: generator.c:2331-2350 - the generator applies a directory's
     // tweaked mode and re-adds owner-rwx BEFORE writing its contents. For the
@@ -780,6 +784,7 @@ fn copy_directory_recursive_inner(
     // ordering; deferred timings are handled after the child loop. A
     // `--max-delete` cap never aborts this sweep: refused entries only bump the
     // run's skipped tally (upstream delete.c:307-309).
+    context.check_shutdown()?;
     apply_during_transfer_deletions(
         context,
         destination,
@@ -807,6 +812,8 @@ fn copy_directory_recursive_inner(
     let mut target_buf = destination.to_path_buf();
 
     for planned in &mut plan.planned_entries {
+        // upstream: rsync.c:896 sig_int() ends the run between two entries.
+        context.check_shutdown()?;
         let result = process_planned_entry(
             context,
             planned,
@@ -856,6 +863,7 @@ fn copy_directory_recursive_inner(
     }
 
     context.clear_checksum_cache();
+    context.check_shutdown()?;
 
     handle_post_transfer_deletions(
         context,
@@ -871,6 +879,7 @@ fn copy_directory_recursive_inner(
     // it would both destroy a directory whose contents were merely unreadable
     // and skip the metadata/ACL apply below, which is the whole point of
     // continuing the frame.
+    context.check_shutdown()?;
     if prune_enabled && !kept_any && !enumeration_failed {
         handle_empty_directory_pruning(context, destination, created_directory_on_disk)?;
         if let Some(error) = first_entry_io_error {

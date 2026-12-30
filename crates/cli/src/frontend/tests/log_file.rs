@@ -351,3 +351,67 @@ fn verbose_log_file_mirrors_info_trailer_and_keeps_flog_off_stdout() {
         "FCLIENT blank separators never reach the log (log.c:586-587): {logged:?}"
     );
 }
+
+/// The log bodies of a run that a signal ends before its first entry.
+fn interrupted_log(extra: &[&str]) -> Vec<String> {
+    let temp = test_support::create_tempdir();
+    let source = temp.path().join("payload.txt");
+    let destination = temp.path().join("dest");
+    std::fs::write(&source, b"payload").expect("write source");
+    std::fs::create_dir(&destination).expect("create destination dir");
+    let log_path = temp.path().join("transfer.log");
+
+    let mut args = vec![OsString::from(RSYNC)];
+    args.extend(extra.iter().map(OsString::from));
+    args.extend([
+        OsString::from("--log-file"),
+        log_path.clone().into_os_string(),
+        source.into_os_string(),
+        destination.clone().into_os_string(),
+    ]);
+    fast_io::signal::mark_shutdown();
+    let (code, _stdout, _stderr) = run_with_args(args);
+    fast_io::signal::reset_shutdown_for_testing();
+
+    assert_eq!(code, 20);
+    assert!(!destination.join("payload.txt").exists());
+    let logged = std::fs::read_to_string(&log_path).expect("read log file");
+    logged
+        .lines()
+        .map(|line| assert_upstream_log_prefix(line).to_owned())
+        .collect()
+}
+
+/// upstream: cleanup.c:244-246 calls log_exit() for every run with an exit code, and
+/// log.c:1220-1230 writes the sender's totals; no other totals follow.
+fn assert_interrupted_totals(extra: &[&str]) {
+    let bodies = interrupted_log(extra);
+    let totals: Vec<_> = bodies
+        .iter()
+        .filter(|body| body.contains("total size"))
+        .collect();
+    assert_eq!(totals.len(), 1, "{bodies:?}");
+    assert!(
+        totals[0].starts_with("sent ") && totals[0].contains(" bytes  total size "),
+        "{bodies:?}"
+    );
+    assert!(
+        !bodies.iter().any(|body| body.contains("bytes/sec")),
+        "{bodies:?}"
+    );
+}
+
+#[test]
+fn an_interrupted_run_logs_the_totals() {
+    assert_interrupted_totals(&[]);
+}
+
+#[test]
+fn an_interrupted_verbose_run_logs_the_totals() {
+    assert_interrupted_totals(&["-v"]);
+}
+
+#[test]
+fn an_interrupted_stats_run_logs_the_totals() {
+    assert_interrupted_totals(&["--stats"]);
+}

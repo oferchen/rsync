@@ -116,7 +116,7 @@ pub(in crate::local_copy) fn copy_special_as_regular_file(
         .with_creation(!destination_previously_existed),
     );
 
-    if let Err(timeout_error) = context.enforce_timeout() {
+    if let Err(timeout_error) = context.enforce_time_limits() {
         if let Some(existing_guard) = guard {
             existing_guard.abort();
         }

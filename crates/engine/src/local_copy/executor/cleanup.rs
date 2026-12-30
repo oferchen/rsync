@@ -372,6 +372,7 @@ where
     }
 
     for chunk in split_after_directories(plan) {
+        context.check_shutdown()?;
         execute_delete_chunk(context, destination, relative, chunk, fs)?;
     }
     Ok(())
@@ -466,6 +467,20 @@ where
     let outcome = ctx.emit_one(fs).map_err(|error| {
         LocalCopyError::io("emit delete plan", destination.to_path_buf(), error)
     })?;
+    let stopped = outcome.stopped || fast_io::signal::shutdown_requested();
+    if stopped {
+        // The entries a stop left in place are neither deleted nor failed, so
+        // only the ones that are gone get a row.
+        // upstream: delete.c:352 - delete_item() logs after the removal.
+        rows.retain(|row| match row {
+            DeletionRow::NotEmpty(_) => false,
+            DeletionRow::Deleted { entry, .. } => {
+                let path = destination_path(destination, relative, &listings.name(*entry));
+                fs::symlink_metadata(path)
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+            }
+        });
+    }
     // The emitter never aborts on a per-entry errno; a swallowed
     // unlink/rmdir error surfaces as exit code 23 in the outcome. Fold
     // it into the copy context so the run finishes RERR_PARTIAL while the
@@ -487,13 +502,17 @@ where
         report_non_empty_dir(&transfer_name(destination, relative, directory));
     }
 
+    if stopped {
+        return Err(LocalCopyError::interrupted());
+    }
     Ok(())
 }
 
 /// Removes, one at a time and in walk order, the recorded victims inside each
 /// directory a failed listing keeps. A directory whose removal finds it
 /// non-empty becomes a `cannot delete non-empty directory` row in place.
-/// Returns the removals that failed otherwise.
+/// Returns the removals that failed otherwise. A shutdown signal ends the loop
+/// early; the caller then drops the rows of the entries that are still there.
 ///
 /// upstream: delete.c:201-265 delete_dir_contents() deletes every listed
 /// child through delete_item() and leaves the directory; delete.c:369-372
@@ -511,6 +530,9 @@ fn remove_pinned_victims<F: DeleteFs>(
         return failures;
     }
     for row in rows.iter_mut() {
+        if fast_io::signal::shutdown_requested() {
+            break;
+        }
         let DeletionRow::Deleted { entry, kind } = *row else {
             continue;
         };
@@ -1455,6 +1477,9 @@ fn delete_leaf(
     entry_relative: &Path,
     file_type: fast_io::EntryFileType,
 ) -> Result<bool, LocalCopyError> {
+    // Before the backup, so no entry is left with neither original nor backup
+    // reported.
+    context.check_shutdown()?;
     let is_dir = file_type.is_dir();
 
     // upstream: delete.c:323 - back up an extraneous file before deletion only
@@ -1831,6 +1856,11 @@ fn apply_delete_side_effects(
     let top = listings.push(plan, relative.map_or_default(Path::to_path_buf));
     let chunk = listings.plan(top);
     for (index, entry) in chunk.extras.iter().enumerate() {
+        // The loop ends instead of failing, so an entry whose backup already
+        // took it away still gets its row; the emitter then stops at once.
+        if fast_io::signal::shutdown_requested() {
+            break;
+        }
         let at = EntryRef {
             listing: top,
             entry: index,
@@ -1872,13 +1902,17 @@ fn apply_delete_side_effects(
             let mut subtree_path = path.clone();
             let mut subtree_relative = entry_relative.clone();
             let mark = listings.len();
-            if !collect_directory_subtree(
+            let complete = match collect_directory_subtree(
                 context,
                 &mut subtree_path,
                 &mut subtree_relative,
                 &mut rows,
                 &mut listings,
-            )? {
+            ) {
+                Err(error) if matches!(error.kind(), LocalCopyErrorKind::Interrupted) => break,
+                other => other?,
+            };
+            if !complete {
                 listings.withhold_from(mark);
                 rows.push(DeletionRow::NotEmpty(at));
                 kept.push(entry_relative);
@@ -2224,6 +2258,7 @@ pub(crate) fn remove_opened_source_if_requested(
     if !context.remove_source_files_enabled() || context.mode().is_dry_run() {
         return Ok(());
     }
+    context.check_shutdown()?;
 
     // Unlike upstream: receiver.c:1504 sends MSG_SUCCESS for a file whose final
     // ftruncate failed, and the sender removes the only good copy. The failure
@@ -2958,9 +2993,101 @@ mod held_dir_tests {
 
 #[cfg(all(test, unix))]
 mod nested_plan_tests {
+    use std::os::fd::BorrowedFd;
+
     use super::*;
     use crate::delete::{DeleteEvent, RecordingDeleteFs};
     use crate::local_copy::{LocalCopyExecution, LocalCopyOptions};
+
+    /// Refuses its first call and raises the shutdown flag in it.
+    #[derive(Debug)]
+    struct RefuseThenStop;
+
+    impl RefuseThenStop {
+        fn refuse<T>() -> io::Result<T> {
+            fast_io::signal::mark_shutdown();
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        }
+    }
+
+    impl DeleteFs for RefuseThenStop {
+        fn unlink_file(&self, _: &Path) -> io::Result<()> {
+            Self::refuse()
+        }
+        fn rmdir(&self, _: &Path) -> io::Result<()> {
+            Self::refuse()
+        }
+        fn unlink_symlink(&self, _: &Path) -> io::Result<()> {
+            Self::refuse()
+        }
+        fn unlink_device(&self, _: &Path) -> io::Result<()> {
+            Self::refuse()
+        }
+        fn unlink_special(&self, _: &Path) -> io::Result<()> {
+            Self::refuse()
+        }
+        fn remove_dir_all(&self, _: &Path) -> io::Result<()> {
+            Self::refuse()
+        }
+        fn unlink_file_at(&self, _: BorrowedFd<'_>, _: &OsStr) -> io::Result<()> {
+            Self::refuse()
+        }
+        fn rmdir_at(&self, _: BorrowedFd<'_>, _: &OsStr) -> io::Result<()> {
+            Self::refuse()
+        }
+        fn unlink_symlink_at(&self, _: BorrowedFd<'_>, _: &OsStr) -> io::Result<()> {
+            Self::refuse()
+        }
+        fn unlink_device_at(&self, _: BorrowedFd<'_>, _: &OsStr) -> io::Result<()> {
+            Self::refuse()
+        }
+        fn unlink_special_at(&self, _: BorrowedFd<'_>, _: &OsStr) -> io::Result<()> {
+            Self::refuse()
+        }
+        fn remove_dir_all_at(
+            &self,
+            _: BorrowedFd<'_>,
+            _: &OsStr,
+        ) -> io::Result<fast_io::UnlinkResidue> {
+            Self::refuse()
+        }
+    }
+
+    /// A deletion that failed before the signal counts as failed, on the
+    /// sequential drain (2 entries) and on the parallel one (64); the entries
+    /// the stop left in place get no row.
+    ///
+    /// upstream: delete.c:374-375 - delete_item() reports the failure at once.
+    #[test]
+    fn a_stop_keeps_the_failure_before_it() {
+        for entries in [2, 64] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let dst = tmp.path().to_path_buf();
+            for index in 0..entries {
+                fs::write(dst.join(format!("f{index:02}")), "x").expect("write");
+            }
+            let options = LocalCopyOptions::default().delete(true);
+            let mut context =
+                CopyContext::new(LocalCopyExecution::Apply, options, None, dst.clone());
+
+            let result = delete_extraneous_entries_via_emitter(
+                &mut context,
+                &dst,
+                None,
+                &[] as &[&str],
+                RefuseThenStop,
+            );
+            fast_io::signal::reset_shutdown_for_testing();
+
+            let error = result.expect_err("the signal ends the pass");
+            assert!(matches!(error.kind(), LocalCopyErrorKind::Interrupted));
+            assert!(
+                context.io_error_requires_partial_exit(),
+                "{entries} entries: the failure was lost"
+            );
+            assert_eq!(context.summary().items_deleted(), 0);
+        }
+    }
 
     /// upstream generator.c:392-418 finishes one extraneous entry before the
     /// next, so a chunk closes after each directory while a run of files

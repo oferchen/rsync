@@ -622,7 +622,7 @@ fn run_client_internal(
     // A run that processed every entry but still owes an exit code (a failed
     // file, a vanished source, `--max-delete`) keeps its summary, so its
     // itemize lines and statistics are rendered before the exit trailer.
-    let (mut summary, exit_error) = match outcome {
+    let (mut summary, mut exit_error) = match outcome {
         Ok(summary) => (summary, None),
         Err(mut error) => match error.take_completed_report() {
             Some(report) if collect_events => (ClientSummary::from_report(report), Some(error)),
@@ -636,6 +636,19 @@ fn run_client_internal(
         summary.set_protocol_version(protocol.as_u8());
     }
     summary.set_incremental_listing(config.local_inc_recurse());
+
+    // upstream: rsync.c:896 sig_int() - a signal ends the run after the rows
+    // already printed, without the progress total, the batch trailer or the
+    // statistics that follow a complete transfer.
+    if let Some(error) = exit_error.take_if(|error| {
+        matches!(
+            error.kind(),
+            engine::local_copy::LocalCopyErrorKind::Interrupted
+        )
+    }) {
+        summary.set_interrupted();
+        return Err(map_local_copy_error(error).with_completed_summary(summary));
+    }
 
     // upstream: receiver.c:725-727 - emit the progress2 end-of-transfer summary
     // line when the transfer moved no file data (a lone special/symlink or a

@@ -1015,6 +1015,7 @@ include!("partial_dir_dotdot.rs");
 include!("partial_transfers.rs");
 include!("partial_modtime_zero_update.rs");
 include!("partial_interrupt_literal_gate.rs");
+include!("interrupted_run_stops.rs");
 include!("checksum_algorithm_behavior.rs");
 include!("execute_timestamp_preservation.rs");
 include!("disk_full_errors.rs");

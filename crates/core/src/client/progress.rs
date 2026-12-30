@@ -35,13 +35,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use engine::local_copy::{
-    LocalCopyExecution, LocalCopyOptions, LocalCopyPlan, LocalCopyProgress, LocalCopyRecord,
-    LocalCopyRecordHandler,
+    LocalCopyErrorKind, LocalCopyExecution, LocalCopyOptions, LocalCopyPlan, LocalCopyProgress,
+    LocalCopyRecord, LocalCopyRecordHandler,
 };
 
 use super::ClientError;
 use super::error::map_local_copy_error;
-use super::summary::{ClientEvent, ClientEventKind, listing_order};
+use super::summary::{ClientEvent, ClientEventKind, ClientSummary, listing_order};
 
 /// Progress update emitted while executing a client transfer.
 #[derive(Clone, Debug)]
@@ -323,7 +323,14 @@ impl<'a> ClientProgressForwarder<'a> {
         let preview_report = match preview {
             Ok(report) => report,
             Err(mut error) => match error.take_completed_report() {
-                Some(report) => report,
+                Some(report) if !matches!(error.kind(), LocalCopyErrorKind::Interrupted) => report,
+                // A signal during the preview: no copy has started, and none
+                // may start now, so the run has no rows.
+                Some(_) => {
+                    let mut summary = ClientSummary::default();
+                    summary.set_interrupted();
+                    return Err(map_local_copy_error(error).with_completed_summary(summary));
+                }
                 None => return Err(map_local_copy_error(error)),
             },
         };

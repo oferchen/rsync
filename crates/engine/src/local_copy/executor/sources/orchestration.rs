@@ -14,9 +14,9 @@ use crate::local_copy::alt_basis::check_alt_basis_dirs;
 use crate::local_copy::overrides::device_identifier;
 use crate::local_copy::{
     CopyContext, CopyOutcome, DeleteTiming, DestinationConflict, DestinationEntry, LocalCopyAction,
-    LocalCopyArgumentError, LocalCopyChangeSet, LocalCopyError, LocalCopyExecution,
-    LocalCopyMetadata, LocalCopyOptions, LocalCopyPlan, LocalCopyRecord, LocalCopyRecordHandler,
-    SourceSpec, delete_extraneous_entries, files_from_base_failure,
+    LocalCopyArgumentError, LocalCopyChangeSet, LocalCopyError, LocalCopyErrorKind,
+    LocalCopyExecution, LocalCopyMetadata, LocalCopyOptions, LocalCopyPlan, LocalCopyRecord,
+    LocalCopyRecordHandler, SourceSpec, delete_extraneous_entries, files_from_base_failure,
 };
 
 use super::super::delete_named_entry;
@@ -1025,6 +1025,12 @@ pub(crate) fn copy_sources(
         }
         Err(error) => {
             context.rollback_on_error(&error);
+            // upstream: log.c:545 rwrite() has already written the rows of
+            // what was done when the signal ends the run.
+            if matches!(error.kind(), LocalCopyErrorKind::Interrupted) {
+                let (_summary, report) = context.into_outcome().into_summary_and_report();
+                return Err(error.with_completed_report(report));
+            }
             Err(error)
         }
     }
@@ -1792,6 +1798,7 @@ fn retouch_relative_implied_dirs(
     // sends the synthetic transfer-root "." (flist.c:2950-2969+2929-2932).
     // `src/./f` re-roots the relative path without that entry, so the
     // destination root keeps its own attributes.
+    context.check_shutdown()?;
     if let Some(anchor) = source.implied_dot_dir() {
         stamp_directory_from_source(context, destination_path, anchor, &metadata_options)?;
     }
@@ -1821,6 +1828,7 @@ fn retouch_relative_implied_dirs(
 
     let mut accumulated = PathBuf::new();
     for component in &components[..parent_count] {
+        context.check_shutdown()?;
         accumulated.push(component);
         let src_dir = source_root.join(&accumulated);
         let dst_dir = destination_root.join(&accumulated);
@@ -1906,7 +1914,7 @@ fn flush_deferred_operations(context: &mut CopyContext) -> Result<(), LocalCopyE
     // mutation above (delayed-update renames, deletions, backups) has bumped
     // the destination directory mtimes that apply_final_directory_metadata set.
     // upstream: generator.c:3473-3475 touch_up_dirs after handle_delayed_updates.
-    context.touch_up_dirs();
+    context.touch_up_dirs()?;
     context.enforce_timeout()?;
     Ok(())
 }

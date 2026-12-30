@@ -407,8 +407,8 @@ impl DeleteContext {
     #[cfg(not(feature = "parallel-delete-consumer"))]
     pub fn emit_one<F: DeleteFs>(self, fs: F) -> io::Result<DrainOutcome<F>> {
         let mut emitter = self.into_emitter(fs)?;
-        emitter.emit_all()?;
-        Ok(DrainOutcome::from_emitter(emitter))
+        let stopped = emitter.emit_until_stopped()?;
+        Ok(DrainOutcome::from_emitter(emitter, stopped))
     }
 
     /// Parallel-feature variant of [`Self::emit_one`]. The `Sync + Send +
@@ -527,6 +527,7 @@ impl DeleteContext {
             failures: outcome.failures,
             // The parallel consumer's peel does not surface DR_NOT_EMPTY.
             not_empty: Vec::new(),
+            stopped: outcome.stopped,
         })
     }
 
@@ -554,7 +555,7 @@ impl DeleteContext {
             None => emitter,
         };
         let mut emitter = emitter;
-        emitter.emit_all()?;
+        let stopped = emitter.emit_until_stopped()?;
         Ok(DrainOutcome {
             failures: emitter.take_failures(),
             not_empty: emitter.take_not_empty(),
@@ -562,6 +563,7 @@ impl DeleteContext {
             io_error: emitter.io_error(),
             exit_code: emitter.exit_code(),
             fs: emitter.into_fs(),
+            stopped,
         })
     }
 

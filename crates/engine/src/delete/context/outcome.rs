@@ -28,15 +28,18 @@ pub struct DrainOutcome<F: DeleteFs> {
     /// Directories left in place because they still held entries, for the
     /// caller to report.
     pub not_empty: Vec<std::path::PathBuf>,
+    /// A shutdown signal ended the drain; the entries it had not reached are
+    /// still there and are neither counted nor failed.
+    pub stopped: bool,
 }
 
 impl<F: DeleteFs> DrainOutcome<F> {
     /// Builds an outcome by snapshotting `emitter`'s post-drain state
     /// (stats, io_error, exit code) and taking ownership of the
     /// underlying [`DeleteFs`]. Used by `DeleteContext::emit_one` once
-    /// `DeleteEmitter::emit_all` returns.
+    /// `DeleteEmitter::emit_until_stopped` returns `stopped`.
     #[cfg(not(feature = "parallel-delete-consumer"))]
-    pub(super) fn from_emitter(mut emitter: DeleteEmitter<F>) -> Self {
+    pub(super) fn from_emitter(mut emitter: DeleteEmitter<F>, stopped: bool) -> Self {
         let failures = emitter.take_failures();
         let not_empty = emitter.take_not_empty();
         let stats = emitter.stats();
@@ -50,6 +53,7 @@ impl<F: DeleteFs> DrainOutcome<F> {
             exit_code,
             failures,
             not_empty,
+            stopped,
         }
     }
 }
