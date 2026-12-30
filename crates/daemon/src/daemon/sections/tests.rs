@@ -1232,7 +1232,7 @@ fn a_pre_handshake_refusal_records_the_session_exit() {
         SessionExit::Refused(ExitCode::from_raw(RERR_UNSUPPORTED_EXIT_CODE)),
     ] {
         let (mut stream, capture) = captured_stdio_session();
-            let mut session_exit = None;
+        let mut session_exit = None;
         send_error(
             &mut stream,
             &AtError::message("no path setting."),

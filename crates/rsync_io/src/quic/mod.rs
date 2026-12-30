@@ -444,7 +444,10 @@ impl Io {
         let left = deadline - now;
         let st = self.wait_at_most(st, left);
         let end = self.hub.now();
-        if waited.late.forgive(left, end.saturating_duration_since(now)) {
+        if waited
+            .late
+            .forgive(left, end.saturating_duration_since(now))
+        {
             waited.since = end.checked_sub(limit / 2);
         }
         Ok(st)

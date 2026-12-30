@@ -1390,9 +1390,10 @@ mod cork_tests {
             .expect("spawn cat");
         let stdin = child.stdin.take().expect("stdin");
         let stdout = child.stdout.take().expect("stdout");
-        let (mut reader, mut writer, guard) = DaemonStream::from_child_process(child, stdin, stdout)
-            .split()
-            .expect("split the stream");
+        let (mut reader, mut writer, guard) =
+            DaemonStream::from_child_process(child, stdin, stdout)
+                .split()
+                .expect("split the stream");
         writer.write_all(b"data").expect("write to the program");
         writer.flush().expect("flush");
         let mut transport = transfer_transport(&mut reader, &mut writer).expect("transport");

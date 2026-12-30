@@ -368,14 +368,13 @@ impl<'a> Core<'a> {
             Some(limiter) => buf.len().min(limiter.write_max_bytes().max(1)),
             None => buf.len(),
         };
-        let written =
-            self.transport
-                .try_write(&buf[..len])
-                .map_err(|error| match self.timeout.expiry(&error) {
-                    Some(expired) => expired,
-                    None if error.kind() == io::ErrorKind::WouldBlock => error,
-                    None => super::PeerWriteError::wrap(error),
-                })?;
+        let written = self.transport.try_write(&buf[..len]).map_err(|error| {
+            match self.timeout.expiry(&error) {
+                Some(expired) => expired,
+                None if error.kind() == io::ErrorKind::WouldBlock => error,
+                None => super::PeerWriteError::wrap(error),
+            }
+        })?;
         let n = match written {
             None => return Ok(None),
             Some(0) if len > 0 => return Err(io::ErrorKind::WriteZero.into()),
