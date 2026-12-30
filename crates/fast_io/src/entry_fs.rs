@@ -46,8 +46,8 @@ mod held {
 
     use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PRIVILEGE_NOT_HELD};
     use windows_sys::Win32::Storage::FileSystem::{
-        DELETE, FILE_ATTRIBUTE_ENCRYPTED, FILE_GENERIC_READ, FILE_READ_ATTRIBUTES,
-        FILE_WRITE_ATTRIBUTES,
+        DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_ENCRYPTED, FILE_GENERIC_READ,
+        FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
     };
 
     use crate::destination_at::{Removal, remove_secure};
@@ -220,8 +220,12 @@ mod held {
     ///
     /// As [`remove_file`].
     pub fn hard_link(original: &Path, link: &Path) -> io::Result<()> {
-        let (parent, name) = win_held_dir::place(original, ParentLink::Followed)?;
-        let original = win_at::open(&parent, &name, FILE_WRITE_ATTRIBUTES)?;
+        let original = open_entry(
+            original,
+            FILE_WRITE_ATTRIBUTES,
+            LastName::Itself,
+            Outside::Allowed,
+        )?;
         let (parent, name) = win_held_dir::place(link, ParentLink::Followed)?;
         win_at::hard_link(&original, &parent, &name)
     }
@@ -282,12 +286,22 @@ mod held {
     ///
     /// # Errors
     ///
-    /// As [`remove_file`].
+    /// As [`remove_file`]; a mounted folder is neither moved nor replaced.
     pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
         let (parent, name) = win_held_dir::place(from, ParentLink::Followed)?;
         let entry = win_at::open(&parent, &name, DELETE | FILE_READ_ATTRIBUTES)?;
+        let found = entry.metadata()?;
+        win_at::refuse_mounted(&entry, &found)?;
         let (parent, name) = win_held_dir::place(to, ParentLink::Followed)?;
-        if entry.metadata()?.is_dir() {
+        // Only a directory can take the place of another.
+        if found.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            match win_at::open(&parent, &name, FILE_READ_ATTRIBUTES) {
+                Ok(replaced) => win_at::refuse_mounted(&replaced, &replaced.metadata()?)?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if found.is_dir() {
             win_held_dir::release_linked();
         }
         win_at::rename(&entry, &parent, &name)

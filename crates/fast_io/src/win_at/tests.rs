@@ -532,3 +532,39 @@ fn the_content_must_come_from_the_file_that_was_opened() {
     let error = content(file(), outside).expect_err("another file");
     assert!(crate::is_symlink_refusal(&error), "{error}");
 }
+
+/// The mount would be gone, and the next file would land on the volume that
+/// holds the folder. A junction is a link and may go.
+///
+/// upstream: a mount point is a directory there, and `rmdir(2)` fails with
+/// `EBUSY`.
+#[test]
+fn a_mounted_folder_is_not_removed() {
+    use crate::win_symlink::{make_junction, make_mount_point};
+    const VOLUME: &str = r"\\?\Volume{1c428ef6-0000-0000-0000-010000000000}\";
+    let (temp, held) = fixture();
+    let folder = format!("{VOLUME}folder");
+    fs::create_dir(temp.path().join("d").join("t")).expect("t");
+    let inner = open_place(&temp.path().join("d").join("t")).expect("hold t");
+    for (name, volume) in [("root", VOLUME), ("folder", folder.as_str())] {
+        for directory in [&held, &inner] {
+            let entry = create(directory, &leaf(name), New::Directory).expect(name);
+            make_mount_point(&entry, volume).expect(name);
+        }
+        for result in [
+            remove(&held, &leaf(name), Kind::NotDirectory),
+            remove(&held, &leaf(name), Kind::Directory),
+            remove_tree(&held, leaf(name)),
+            remove_tree(&held, leaf("t")),
+        ] {
+            let error = result.expect_err(name);
+            assert_eq!(error.raw_os_error(), Some(ERROR_BUSY.cast_signed()));
+        }
+        assert!(names(&held).expect("list").iter().any(|found| found == name));
+        assert!(names(&inner).expect("list").iter().any(|found| found == name));
+    }
+    let entry = create(&held, &leaf("j"), New::Directory).expect("j");
+    make_junction(&entry, &temp.path().join("other")).expect("junction");
+    drop(entry);
+    remove(&held, &leaf("j"), Kind::Directory).expect("a junction is removed");
+}

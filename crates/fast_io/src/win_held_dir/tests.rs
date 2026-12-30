@@ -272,7 +272,7 @@ fn a_folder_with_the_name_of_a_volume_is_entered_today() {
     let above = open_place(&root).expect("root");
     let name = Leaf::new(OsStr::new("mnt")).expect("mnt");
     let folder = win_at::open(&above, &name, FILE_GENERIC_WRITE).expect("open");
-    crate::win_symlink::make_junction(&folder, Path::new(&volume)).expect("mount");
+    crate::win_symlink::make_mount_point(&folder, &volume).expect("mount");
     let target = target_of(&folder).expect("target");
     assert!(matches!(target, LinkTarget::Volume(_)), "{target:?}");
     let inside = Path::new("mnt").join(names.as_path()).join("made");

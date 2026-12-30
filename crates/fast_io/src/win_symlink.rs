@@ -191,6 +191,15 @@ pub(crate) fn make_junction(directory: &std::fs::File, target: &Path) -> io::Res
     set_reparse_data(directory, IO_REPARSE_TAG_MOUNT_POINT, None, &stored, shown)
 }
 
+/// Turns the open, empty `directory` into a mount point of `volume`, given as
+/// `\\?\Volume{GUID}\` with or without a folder behind it.
+#[cfg(all(windows, test))]
+pub(crate) fn make_mount_point(directory: &std::fs::File, volume: &str) -> io::Result<()> {
+    let stored = nt_form(Path::new(volume));
+    let tag = crate::reparse_point::IO_REPARSE_TAG_MOUNT_POINT;
+    set_reparse_data(directory, tag, None, &stored, &[])
+}
+
 /// Turns the open, empty `entry`, a file or a directory, into a symbolic link
 /// with the text `target`, as `CreateSymbolicLinkW` stores it.
 ///
@@ -242,6 +251,9 @@ fn nt_form(path: &Path) -> Vec<u16> {
 
 /// Writes a `REPARSE_DATA_BUFFER` with `tag` to the open `entry`. `flags` is
 /// the field that a symbolic link has and a junction does not.
+///
+/// The names lie as Windows puts them: a symbolic link has the shown name first
+/// and no NUL, a junction the stored one first and a NUL after each.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 fn set_reparse_data(
@@ -258,8 +270,9 @@ fn set_reparse_data(
 
     const HEADER: usize = 8;
     let (stored_bytes, shown_bytes) = (size_of_val(stored), size_of_val(shown));
-    // Four offsets and lengths, the flags, and both names with a NUL each.
-    let length = 8 + flags.map_or(0, |_| 4) + stored_bytes + 2 + shown_bytes + 2;
+    let is_symlink = flags.is_some();
+    // Four offsets and lengths, the flags, and both names.
+    let length = 8 + stored_bytes + shown_bytes + 4;
     if HEADER + length > crate::reparse_point::MAXIMUM_DATA_SIZE {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -268,11 +281,21 @@ fn set_reparse_data(
     }
     let mut data = Vec::with_capacity(HEADER + length);
     data.extend(tag.to_le_bytes());
-    for field in [length, 0, 0, stored_bytes, stored_bytes + 2, shown_bytes] {
+    let (stored_at, shown_at) = if is_symlink {
+        (shown_bytes, 0)
+    } else {
+        (0, stored_bytes + 2)
+    };
+    for field in [length, 0, stored_at, stored_bytes, shown_at, shown_bytes] {
         data.extend((field as u16).to_le_bytes());
     }
     data.extend(flags.into_iter().flat_map(u32::to_le_bytes));
-    for unit in stored.iter().chain(&[0]).chain(shown).chain(&[0]) {
+    let names: [&[u16]; 4] = if is_symlink {
+        [shown, stored, &[], &[]]
+    } else {
+        [stored, &[0], shown, &[0]]
+    };
+    for unit in names.into_iter().flatten() {
         data.extend(unit.to_le_bytes());
     }
     let mut returned = 0u32;

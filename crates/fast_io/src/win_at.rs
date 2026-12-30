@@ -24,7 +24,7 @@ use windows_sys::Wdk::Storage::FileSystem::{
     FileRenameInformation, FileRenameInformationEx, NtCreateFile, NtSetInformationFile,
 };
 use windows_sys::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF, ERROR_INVALID_FUNCTION, ERROR_INVALID_NAME,
+    ERROR_BUSY, ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF, ERROR_INVALID_FUNCTION, ERROR_INVALID_NAME,
     ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, NTSTATUS,
     OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_ACCESS_DENIED, STATUS_DELETE_PENDING,
     STATUS_INVALID_INFO_CLASS, STATUS_INVALID_PARAMETER, STATUS_NOT_SUPPORTED,
@@ -47,6 +47,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 use windows_sys::Win32::System::SystemServices::FILE_NAMED_STREAMS;
 
+use crate::reparse_point::{LinkTarget, target_of};
 use crate::win_held_dir::refused;
 
 const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
@@ -638,8 +639,8 @@ fn set_name(
 ///
 /// # Errors
 ///
-/// As [`open`], `NotADirectory` or `IsADirectory` for the other kind, and
-/// `DirectoryNotEmpty`.
+/// As [`open`], `NotADirectory` or `IsADirectory` for the other kind,
+/// `DirectoryNotEmpty`, and the error of [`refuse_mounted`].
 pub(crate) fn remove(directory: &File, name: &Leaf, kind: Kind) -> io::Result<()> {
     remove_entry(directory, name, kind, kind == Kind::NotDirectory)
 }
@@ -660,10 +661,29 @@ fn remove_entry(
             Kind::Directory => FILE_DIRECTORY_FILE,
         },
     )?;
-    if kind == Kind::NotDirectory && entry.metadata()?.is_dir() {
+    let found = entry.metadata()?;
+    if kind == Kind::NotDirectory && found.is_dir() {
         return Err(io::ErrorKind::IsADirectory.into());
     }
+    refuse_mounted(&entry, &found)?;
     remove_open(&entry, ignore_read_only)
+}
+
+/// Refuses to remove or replace the open `entry` when a volume is mounted
+/// there, whoever mounted it: the mount would be gone, and what is copied next
+/// would land on the volume that holds the folder. `found` is its metadata.
+///
+/// # Errors
+///
+/// `ERROR_BUSY`, as `EBUSY` of `rmdir(2)` on a mount point.
+pub(crate) fn refuse_mounted(entry: &File, found: &std::fs::Metadata) -> io::Result<()> {
+    if !found.is_symlink() {
+        return Ok(());
+    }
+    match target_of(entry)? {
+        LinkTarget::Volume(_) | LinkTarget::OnVolume => Err(os_error(ERROR_BUSY)),
+        LinkTarget::Relative(_) | LinkTarget::Other => Ok(()),
+    }
 }
 
 /// Removes the entry open as `entry`; only the newer form can ignore the

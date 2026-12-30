@@ -835,3 +835,55 @@ fn the_run_may_remove_and_replace_what_it_holds() {
     }
     report(wrong);
 }
+
+/// `dest/sub` with the volume of the temporary directory mounted there.
+/// `mountvol` needs an administrator, as the CI user is.
+fn mount(root: &Path) {
+    let sub = root.join("dest").join("sub");
+    fs::create_dir_all(&sub).expect("sub");
+    let full = std::path::absolute(root).expect("full path");
+    let drive = full.components().next().expect("drive").as_os_str();
+    let mountvol = |arguments: &[&std::ffi::OsStr]| {
+        let output = Command::new("mountvol")
+            .args(arguments)
+            .output()
+            .expect("run mountvol");
+        assert!(output.status.success(), "{arguments:?}: {output:?}");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    let drive = format!(r"{}\", drive.to_string_lossy());
+    let volume = mountvol(&[drive.as_ref(), "/L".as_ref()]);
+    mountvol(&[sub.as_os_str(), volume.as_ref()]);
+}
+
+/// A mounted folder is not removed to make room and not deleted: the mount
+/// would be gone, and the files would land on the wrong volume with exit 0.
+#[test]
+fn a_mounted_folder_is_not_replaced() {
+    let rows: [(&str, &[&str]); 5] = [
+        ("src/sub/n", &["-r"]),
+        ("src/sub/n", &["-rlt", "--delete"]),
+        ("src/sub/n", &["-rb"]),
+        ("src/sub", &["-r"]),
+        ("src/other", &["-r", "--delete"]),
+    ];
+    let mut wrong = Vec::new();
+    for (source, options) in rows {
+        let temp = tempfile::tempdir().expect("tempdir");
+        write(&temp.path().join(source), "n");
+        mount(temp.path());
+
+        let output = run(temp.path(), &[options, &["src/", "dest/"]].concat());
+
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let sub = fs::symlink_metadata(temp.path().join("dest").join("sub"));
+        let mounted = sub.is_ok_and(|found| found.is_symlink());
+        let reported = stderr.contains("Device or resource busy (16)");
+        if !mounted || !reported || output.status.code() != Some(23) {
+            wrong.push(format!(
+                "{source} {options:?}: mounted {mounted}, {output:?}"
+            ));
+        }
+    }
+    report(wrong);
+}

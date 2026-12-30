@@ -304,3 +304,24 @@ fn a_new_file_takes_the_attributes_of_its_source() {
         );
     }
 }
+
+/// A backup moves what it replaces. A mounted folder stays where it is, and no
+/// directory takes its place.
+#[test]
+fn a_mounted_folder_is_neither_moved_nor_replaced() {
+    use crate::win_at::{self, Leaf, New};
+    use windows_sys::Win32::Foundation::ERROR_BUSY;
+    let (_temp, root, _outside) = fixture();
+    let above = crate::win_held_dir::open_place(&root).expect("root");
+    let name = Leaf::new(std::ffi::OsStr::new("m")).expect("m");
+    let entry = win_at::create(&above, &name, New::Directory).expect("m");
+    let volume = r"\\?\Volume{1c428ef6-0000-0000-0000-010000000000}\";
+    crate::win_symlink::make_mount_point(&entry, volume).expect("mount");
+    drop(entry);
+    for (from, to) in [("m", "m~"), ("a", "m")] {
+        let error = rename(&root.join(from), &root.join(to)).expect_err(from);
+        assert_eq!(error.raw_os_error(), Some(ERROR_BUSY.cast_signed()));
+    }
+    assert_eq!(list(&root), ["a", "m"]);
+    rename(&root.join("a"), &root.join("b")).expect("another name is free");
+}

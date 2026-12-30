@@ -266,7 +266,7 @@ pub(crate) fn open_entry(
                 relative.pop();
                 relative.push(target);
             }
-            LinkTarget::Other => break,
+            LinkTarget::OnVolume | LinkTarget::Other => break,
         }
     }
     Err(refused())
@@ -453,7 +453,9 @@ fn descend(anchor: &Arc<File>, wanted: Vec<Step>) -> io::Result<Option<(Arc<File
                     links += 1;
                     pending.extend(steps(&target)?.into_iter().rev());
                 }
-                LinkTarget::Relative(_) | LinkTarget::Other => return Err(refused()),
+                LinkTarget::Relative(_) | LinkTarget::OnVolume | LinkTarget::Other => {
+                    return Err(refused());
+                }
             }
         } else if found.is_dir() {
             opened.push(Arc::new(entry));
