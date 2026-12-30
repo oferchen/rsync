@@ -28,9 +28,7 @@ use crate::disk_commit::LiveAclCache;
 use logging::info_log;
 #[cfg(unix)]
 use metadata::{AclIdMapper, apply_metadata_from_file_entry};
-use protocol::flist::FileEntry;
-#[cfg(unix)]
-use protocol::flist::FileType;
+use protocol::flist::{FileEntry, FileType};
 
 #[cfg(unix)]
 use crate::generator::ItemFlags;
@@ -41,6 +39,10 @@ use crate::receiver::apply_acls_from_receiver_cache;
 use crate::receiver::directory::obstacle::MakeWayFor;
 #[cfg(unix)]
 use crate::receiver::transfer::Settled;
+
+/// Win32 "this function is not supported on this system", reported as `ENOSYS`.
+#[cfg(not(unix))]
+const ERROR_CALL_NOT_IMPLEMENTED: i32 = 120;
 
 /// Creates the device, FIFO or socket of `entry`, or its `--fake-super`
 /// placeholder, beneath the confined parent of `node_path`.
@@ -407,14 +409,13 @@ impl ReceiverContext {
         Ok(())
     }
 
-    /// Prints the notice for a socket that this system cannot create beneath a
-    /// verified parent. The inode is only a placeholder, so the entry is
+    /// Prints the notice for a socket that this system cannot create, on Unix
+    /// beneath a verified parent. The inode is only a placeholder, so the entry is
     /// skipped and the exit code stays clear.
     ///
     /// upstream: generator.c:2990-2996 atomic_create() - the S_ISSOCK arm;
     /// log.c:rwrite() - a server frames FWARNING as MSG_WARNING, so a push
     /// reports it too.
-    #[cfg(unix)]
     fn warn_socket_skipped<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         writer: &mut W,
@@ -430,14 +431,12 @@ impl ReceiverContext {
         );
     }
 
-    /// Skip-with-warning on non-Unix platforms.
+    /// Windows has no call that makes a device, a FIFO or a socket. Each entry
+    /// gets the line and the exit code that rsync gives it on a system without
+    /// `mknod()`; what stands at the name stays.
     ///
-    /// Deviation from upstream: native (non-Cygwin) Windows has
-    /// no `mknod`, `mkfifo`, or `AF_UNIX` bind, so a device, FIFO, or socket
-    /// entry in the file list cannot be materialised. Rather than silently
-    /// dropping the entry or aborting the whole transfer, emit one warning per
-    /// skipped entry and leave the destination untouched, per the
-    /// contract in `docs/user/windows-support-matrix.md`.
+    /// Every name of a hard-linked group is reported: no other name of it can
+    /// have been created.
     #[cfg(not(unix))]
     pub(in crate::receiver) fn create_specials_in_range<
         W: crate::writer::MsgInfoSender + ?Sized,
@@ -457,33 +456,54 @@ impl ReceiverContext {
 
         let mut daemon_filters = self.daemon_filter_gate(dest_dir)?;
         for entry in &self.file_list[range] {
-            let gated = (entry.is_device() && self.config.flags.devices)
-                || (entry.is_special() && self.config.flags.specials);
-            if creates && gated {
-                logging::info_log!(
-                    Nonreg,
-                    1,
-                    "skipping special file \"{}\": device and special files are not supported on this platform",
-                    entry.path().display()
-                );
+            let skipped = self.skips_as_non_regular(entry);
+            if !skipped && !(creates && (entry.is_device() || entry.is_special())) {
                 continue;
             }
-            if !self.skips_as_non_regular(entry)
-                || self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)?
+            let node_path = dest_dir.join(entry.path());
+            if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)?
                 || self
-                    .skip_non_regular_by_existence_gate(
-                        &mut *writer,
-                        entry,
-                        dest_dir,
-                        &dest_dir.join(entry.path()),
-                    )
+                    .skip_non_regular_by_existence_gate(&mut *writer, entry, dest_dir, &node_path)
                     .is_some()
             {
                 continue;
             }
-            self.report_skipped_non_regular(entry);
+            if skipped {
+                self.report_skipped_non_regular(entry);
+            } else {
+                self.report_node_not_created(writer, dest_dir, &node_path, entry);
+            }
         }
         Ok(())
+    }
+
+    /// Reports a node that this system has no call for. A socket is only a
+    /// placeholder, so it is a warning; anything else makes the exit code 23.
+    ///
+    /// `--fake-super` creates nothing either: there is no place for the `%stat`
+    /// record, and an empty file without it would pass for a regular one.
+    ///
+    /// upstream: rsync 3.5.3 generator.c atomic_create(), syscall.c do_mknod()
+    #[cfg(not(unix))]
+    fn report_node_not_created<W: crate::writer::MsgInfoSender + ?Sized>(
+        &self,
+        writer: &mut W,
+        dest_dir: &Path,
+        node_path: &Path,
+        entry: &FileEntry,
+    ) {
+        if entry.file_type() == FileType::Socket && !self.config.fake_super {
+            self.warn_socket_skipped(writer, dest_dir, node_path);
+            return;
+        }
+        let _ = self.emit_generator_error_xfer(
+            writer,
+            &format!(
+                "mknod {} failed",
+                self.full_fname_in_dest(dest_dir, node_path)
+            ),
+            &std::io::Error::from_raw_os_error(ERROR_CALL_NOT_IMPLEMENTED),
+        );
     }
 
     /// Whether any file-list entry can reach the non-regular skip, so a
@@ -530,8 +550,12 @@ impl ReceiverContext {
     /// perform. `am_root` is non-zero under `--fake-super` (the -1 arm of the
     /// tri-state), which still writes the 0600 placeholder
     /// (`syscall.c:do_mknod()`).
+    ///
+    /// `--super` counts on Windows only, where nothing is removed for a node.
     fn may_create_devices(&self) -> bool {
-        metadata::am_root() || self.config.fake_super
+        metadata::am_root()
+            || self.config.fake_super
+            || (cfg!(not(unix)) && self.config.super_mode == Some(true))
     }
 
     /// Reports an entry the receiver leaves uncreated.
