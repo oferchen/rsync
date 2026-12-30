@@ -232,7 +232,7 @@ fn list_only_omits_implied_parents() {
 /// operand is left alone and is not counted as a failure, so the run
 /// succeeds. A recursed directory operand (`sub/deep`) streams its sub-lists;
 /// a file operand (`sub/f`) has nothing to recurse into, so the whole list
-/// arrives at once and the receiver's batch body walks it.
+/// arrives at once.
 #[test]
 fn a_recursed_operand_leaves_its_implied_parent_alone() {
     require_binaries!("oc-rsync", LSH_STUB_BIN);

@@ -195,7 +195,7 @@ impl ReceiverContext {
         // `cur_flist` has advanced past it).
         let mut segment_idx = 0usize;
         let mode = self.select_mode();
-        // Same gate as the batch driver: a dry run (and --only-write-batch,
+        // Same gate as `run_pipelined`: a dry run (and --only-write-batch,
         // which implies it) reports directories from its plan pass, so walking
         // them here too would record every directory row twice.
         let walk_dirs = !self.config.flags.dry_run;
@@ -279,7 +279,7 @@ impl ReceiverContext {
 
             // Plain-`-v` directory names for this segment, computed BEFORE its
             // directories are created so each stat is pre-transfer (the same gate
-            // the batch driver applies to the whole list up front). When
+            // `run_pipelined` applies to the whole list up front). When
             // interleaving, buffer each under its flist index so it is released
             // just before its first child in the transfer loop; always accumulate
             // for the non-interleave end-of-run block below.
@@ -295,7 +295,7 @@ impl ReceiverContext {
             }
 
             // Directory-creation pass for this segment (a directory must exist
-            // before its children are written). Mirrors the batch dir loop,
+            // before its children are written). Mirrors its directory loop,
             // restricted to the segment's range. upstream: generator.c:1773 /
             // :2742 itemize new / existing directory.
             for flist_idx in range.clone() {
@@ -328,7 +328,7 @@ impl ReceiverContext {
             // (missing args generator.c:2694-2700, symlinks :2388-2446,
             // devices and specials :2475-2504), over this segment only so its
             // entries can be released once the sender frees the list. They run
-            // before the segment's transfer requests, as in the batch driver: a
+            // before the segment's transfer requests, as in `run_pipelined`: a
             // server receiver's itemize rows for these entries ride the
             // segment's own request stream (generator.c:665-676), so a row
             // recorded after it would go out with a later segment, after its
@@ -441,11 +441,11 @@ impl ReceiverContext {
         }
 
         // Non-interleave `-v` directory names: emitted as an end-of-run block
-        // exactly as the batch driver does (upstream generator.c:2331-2334). On
+        // exactly as `run_pipelined` does (upstream generator.c:2331-2334). On
         // the streaming path (Transfer mode, client pull) interleave_names is
         // set, so these were already released alongside their children above and
         // trailing ones flush via flush_names_all; this block covers the
-        // non-interleave configuration for parity with the batch driver.
+        // non-interleave configuration for parity with `run_pipelined`.
         if verbose_dir_names && !self.interleave_names {
             for (_idx, name) in &all_verbose_dir_lines {
                 info_log!(Name, 1, "{name}");
@@ -454,7 +454,7 @@ impl ReceiverContext {
 
         // Phase 2: redo pass for files that failed checksum verification,
         // deferred until every segment is materialized so a redo index resolves
-        // against the complete list. Mirrors the batch driver's redo block,
+        // against the complete list. Mirrors `run_pipelined`'s redo block,
         // threading the same codec pair. upstream: generator.c:2654-2694.
         let redo_count = all_redo_indices.len();
         if !all_redo_indices.is_empty() {
@@ -774,7 +774,7 @@ impl ReceiverContext {
         Ok(())
     }
 
-    /// Runs the per-entry passes the batch driver runs over the whole list -
+    /// Runs the per-entry passes `run_pipelined` runs over the whole list -
     /// relative parents, symlinks, devices and specials, `--delete-missing-args`
     /// sentinels - over one segment's flat range. Ranges that tile the list
     /// produce the same effects as the whole-list calls.

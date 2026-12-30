@@ -852,8 +852,7 @@ fn inc_recurse_delete_skips_every_directory_after_a_source_io_error() {
 }
 
 /// A `--delete` pull of more than `MAX_FILECNT_LOOKAHEAD` entries streams:
-/// the batch driver it used to fall back to drains every sub-list before the
-/// walk and deadlocks against the sender's window. Every directory's
+/// reading every sub-list before the walk deadlocks against the sender's window. Every directory's
 /// extraneous entry is deleted and every source file arrives.
 ///
 /// upstream: generator.c:3317-3335 deletes per sub-list inside the same walk

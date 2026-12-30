@@ -296,6 +296,25 @@ fn delete_into_a_renamed_lone_directory_spares_the_same_named_sibling() {
     }
 }
 
+/// With a slash the lone entry is `.`, and it is that one that gets the name of the
+/// destination. The directory is not there yet when its extraneous files are looked
+/// for, and that must neither fail the run nor reach what lies beside it.
+#[test]
+fn delete_into_a_new_destination_from_an_empty_root_spares_its_siblings() {
+    for side in SIDES {
+        let fx = Fixture::new();
+        fx.dir("src/empty", 0o755);
+
+        let out = fx.run(side, &["-r", "--delete"], "src/empty/", "out/new");
+
+        out.assert_success();
+        assert_eq!(out.stderr_str(), "", "{side:?}");
+        let mut entries = fs::read_dir(fx.path("out/new")).expect("out/new must exist");
+        assert!(entries.next().is_none(), "{side:?}: out/new is empty");
+        assert!(fx.path("out/sib/keep").exists(), "{side:?}: sibling gone");
+    }
+}
+
 #[test]
 fn a_dry_run_into_a_new_destination_succeeds_and_writes_nothing() {
     for side in SIDES {
