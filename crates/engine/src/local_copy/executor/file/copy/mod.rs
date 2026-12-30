@@ -153,7 +153,7 @@ pub(crate) fn place_file(
     let size_skip = size_limit_skip(context, file_size);
     let makes_way = existence_skip.is_none() && size_skip.is_none();
     if makes_way {
-        match context.delayed_leader(metadata) {
+        match context.delayed_leader(source, metadata) {
             // upstream: generator.c:2382 - hard_link_check() makes the name wait
             // (FLAG_HLINK_WAIT) ahead of the make-way removal, and hlink.c:510
             // finish_hard_link() examines the name again.

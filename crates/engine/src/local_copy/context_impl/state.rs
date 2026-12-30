@@ -946,7 +946,7 @@ impl<'a> CopyContext<'a> {
             metadata,
         )?;
 
-        self.record_hard_link(metadata, destination);
+        self.record_hard_link_for_path(source, metadata, destination);
         // upstream: receiver.c:1505-1510 - only `recv_ok == 1` sends the success
         // message that lets the sender remove its file. The second pass still
         // reads the source of an update that failed its check.

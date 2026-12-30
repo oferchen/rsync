@@ -528,6 +528,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 
 #### Windows
 
+- `-H` on a local copy also keeps hard links together when a file is updated, written in place or staged with `--delay-updates`. The names became separate files, exit 0
 - `--list-only` and the notices about skipped files print names with `/`, and names that are not ASCII keep their `\#303` escapes with `-v`, `--delete` and `--progress` (#9792)
 - A Windows sender skips OneDrive placeholders, sockets and other special reparse points with a message, exit 23. They were sent as empty symlinks (#8236)
 - A local copy with `..` in an absolute source path no longer fails, and `-R` prints full paths with `/` (#9460)

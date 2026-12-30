@@ -42,8 +42,12 @@ impl CopyContext<'_> {
         }
         let metadata = update.metadata.clone();
         let destination = update.destination.clone();
-        self.record_hard_link(&metadata, destination.as_path());
-        if self.existing_hard_link_target(&metadata).is_some() {
+        let source = &update.path_context.source;
+        self.record_hard_link_for_path(source, &metadata, &destination);
+        if self
+            .existing_hard_link_target_for_path(source, &metadata)
+            .is_some()
+        {
             self.deferred_ops
                 .delayed_leaders
                 .insert(destination, DelayedLeader::Staged);
@@ -51,13 +55,17 @@ impl CopyContext<'_> {
         self.deferred_ops.updates.push(update);
     }
 
-    /// What keeps the first name of the hard-linked file `metadata` from holding
-    /// its new data, or `None` when nothing does.
-    pub(super) fn delayed_leader(&self, metadata: &fs::Metadata) -> Option<DelayedLeader> {
+    /// What keeps the first name of the hard-linked file `source` from holding its
+    /// new data, or `None` when nothing does.
+    pub(super) fn delayed_leader(
+        &self,
+        source: &Path,
+        metadata: &fs::Metadata,
+    ) -> Option<DelayedLeader> {
         if self.deferred_ops.delayed_leaders.is_empty() {
             return None;
         }
-        let leader = self.existing_hard_link_target(metadata)?;
+        let leader = self.existing_hard_link_target_for_path(source, metadata)?;
         self.deferred_ops.delayed_leaders.get(&leader).copied()
     }
 
