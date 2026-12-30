@@ -436,7 +436,7 @@ mod tests {
     fn the_end_of_the_input_comes_after_all_of_it() {
         let data: Vec<u8> = (0..200_000u32).map(|i| i as u8).collect();
         let mut t = PipeTransport::new(Cursor::new(data.clone()), io::sink()).unwrap();
-        let mut got = Vec::new();
+        let mut got: Vec<u8> = Vec::new();
         let mut buf = [0; 10_000];
         loop {
             assert!(t.wait(true, false, None).unwrap().readable);
