@@ -33,6 +33,13 @@ impl SafeReadError {
     pub fn of(error: &io::Error) -> Option<&Self> {
         error.get_ref()?.downcast_ref()
     }
+
+    /// Marks `error` as the failed one-byte read of a `--files-from` line.
+    ///
+    /// upstream: io.c read_line() reads a list byte by byte.
+    pub(crate) fn of_list_read(error: io::Error) -> io::Error {
+        mark(error, 1)
+    }
 }
 
 impl fmt::Display for SafeReadError {

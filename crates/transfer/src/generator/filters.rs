@@ -25,6 +25,7 @@ use protocol::filters::{FilterRuleWireFormat, RuleType, read_filter_list};
 
 use crate::role::ServerRole;
 use crate::role_trailer::error_location;
+use crate::setup::SafeReadError;
 
 use super::GeneratorContext;
 use super::file_list::NameType;
@@ -416,12 +417,7 @@ impl GeneratorContext {
 
         let filenames = if let Some(names) = &self.config.file_selection.files_from_names {
             names.clone()
-        } else if self.config.file_selection.files_from_stdin {
-            // upstream: options.c:3143-3144 - the pushing client's own stdin,
-            // read with the local-file rules (flist.c:2867 leaves
-            // `reading_remotely` false).
-            read_local_files_from(io::stdin().lock(), self.config.file_selection.from0)?
-        } else if files_from_path == "-" {
+        } else if files_from_path == "-" && !self.config.file_selection.files_from_stdin {
             // Read from protocol stream (stdin). The client forwards the file
             // list as NUL-separated entries with a double-NUL terminator.
             // upstream: main.c:715 - filesfrom_fd = STDIN_FILENO
@@ -440,14 +436,34 @@ impl GeneratorContext {
                 protocol::FILES_FROM_RECV_DEFAULT_DEADLINE,
             )?
         } else {
-            // Read from a local file on the server.
-            // upstream: main.c:709-713 - open(files_from, O_RDONLY)
-            // The file lives in the server's local charset, so no wire iconv
-            // applies - read it as-is, mirroring upstream's omission of
-            // RL_CONVERT for the local-file fd.
             let from0 = self.config.file_selection.from0;
-            let am_daemon = self.config.connection.served_module_root().is_some();
-            read_files_from_local_path(&files_from_path, from0, am_daemon)?
+            let listed = if self.config.file_selection.files_from_stdin {
+                // upstream: options.c:3143-3144 - the pushing client's own stdin,
+                // read with the local-file rules (flist.c:2867 leaves
+                // `reading_remotely` false).
+                protocol::files_from_stdin()
+                    .map_err(SafeReadError::of_list_read)
+                    .and_then(|list| read_local_files_from(io::BufReader::new(list), from0))
+            } else {
+                // Read from a local file on the server.
+                // upstream: main.c:709-713 - open(files_from, O_RDONLY)
+                // The file lives in the server's local charset, so no wire iconv
+                // applies - read it as-is, mirroring upstream's omission of
+                // RL_CONVERT for the local-file fd.
+                let am_daemon = self.config.connection.served_module_root().is_some();
+                read_files_from_local_path(&files_from_path, from0, am_daemon)
+            };
+            match listed {
+                // upstream: flist.c send_file_list() enters the source before it
+                // reads the list, so entering it reports the first failure.
+                Err(error)
+                    if SafeReadError::of(&error).is_some()
+                        && engine::local_copy::files_from_base_failure(&base_dir).is_some() =>
+                {
+                    Vec::new()
+                }
+                listed => listed?,
+            }
         };
 
         // upstream: flist.c:2564-2591 - chdir to argv[0] then read relative
@@ -871,9 +887,17 @@ pub(super) fn read_files_from_local_path(
     read_local_files_from(io::BufReader::new(file), from0)
 }
 
+/// Reads a `--files-from` list from this process's own descriptor. A failed
+/// read is a [`SafeReadError`], unlike a failed open.
+///
+/// upstream: io.c read_line() reads each byte with safe_read().
+fn read_local_files_from(reader: impl io::BufRead, from0: bool) -> io::Result<Vec<Vec<u8>>> {
+    parse_local_files_from(reader, from0).map_err(SafeReadError::of_list_read)
+}
+
 /// Parses a `--files-from` list this process reads itself: one name per line,
 /// or per NUL with `from0`, without the comment lines.
-fn read_local_files_from(mut reader: impl io::BufRead, from0: bool) -> io::Result<Vec<Vec<u8>>> {
+fn parse_local_files_from(mut reader: impl io::BufRead, from0: bool) -> io::Result<Vec<Vec<u8>>> {
     if from0 {
         // NUL-delimited: use the wire format reader which handles NUL separators.
         // The local file is already in the server's local charset; upstream

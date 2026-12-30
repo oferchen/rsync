@@ -15,7 +15,23 @@ use core::{
 #[cfg(unix)]
 use std::os::unix::ffi::OsStringExt;
 
+/// Why a `--files-from` list could not be loaded.
+#[derive(Debug)]
+pub(crate) enum FileListError {
+    /// The list could not be opened: upstream refuses the option (exit 1).
+    Open(Message),
+    /// The open list could not be read, for example because it is a directory:
+    /// upstream's transfer stops (exit 12, or 11 on a pull).
+    Read(io::Error),
+}
+
 /// Loads operands referenced by `--files-from` arguments.
+///
+/// # Errors
+///
+/// [`FileListError::Open`] and [`FileListError::Read`] end the run with
+/// different exit codes, as upstream opens the list while it parses its options
+/// and reads it later.
 ///
 /// When `zero_terminated` is `false`, the reader treats lines beginning with `#`
 /// or `;` as comments, matching upstream rsync. Supplying `--from0` disables the
@@ -23,27 +39,19 @@ use std::os::unix::ffi::OsStringExt;
 pub(crate) fn load_file_list_operands(
     files: &[OsString],
     zero_terminated: bool,
-) -> Result<Vec<OsString>, Message> {
+) -> Result<Vec<OsString>, FileListError> {
     if files.is_empty() {
         return Ok(Vec::new());
     }
 
     let mut entries = Vec::new();
-    let mut stdin_handle: Option<io::Stdin> = None;
 
     for path in files {
         if path.as_os_str() == OsStr::new("-") {
-            let stdin = stdin_handle.get_or_insert_with(io::stdin);
-            let mut reader = stdin.lock();
-            read_file_list_from_reader(&mut reader, zero_terminated, &mut entries).map_err(
-                |error| {
-                    rsync_error!(
-                        1,
-                        format!("failed to read file list from standard input: {error}")
-                    )
-                    .with_role(Role::Client)
-                },
-            )?;
+            let stdin = protocol::files_from_stdin().map_err(FileListError::Read)?;
+            let mut reader = BufReader::new(stdin);
+            read_file_list_from_reader(&mut reader, zero_terminated, &mut entries)
+                .map_err(FileListError::Read)?;
             continue;
         }
 
@@ -56,30 +64,19 @@ pub(crate) fn load_file_list_operands(
         // upstream: options.c:3187-3189 - "failed to open files-from file %s: %s"
         // with strerror(errno) and no errno number.
         let file = crate::frontend::operator_file::open_read(&path_buf).map_err(|error| {
-            rsync_error!(
+            let message = rsync_error!(
                 1,
                 format!(
                     "failed to open files-from file {}: {}",
                     display,
                     logging::upstream_strerror(&error)
                 )
-            )
-            .with_role(Role::Client)
+            );
+            FileListError::Open(message.with_role(Role::Client))
         })?;
         let mut reader = BufReader::new(file);
-        read_file_list_from_reader(&mut reader, zero_terminated, &mut entries).map_err(
-            |error| {
-                rsync_error!(
-                    1,
-                    format!(
-                        "failed to read file list '{}': {}",
-                        display,
-                        logging::upstream_errno_text(&error)
-                    )
-                )
-                .with_role(Role::Client)
-            },
-        )?;
+        read_file_list_from_reader(&mut reader, zero_terminated, &mut entries)
+            .map_err(FileListError::Read)?;
     }
 
     Ok(entries)

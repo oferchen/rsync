@@ -109,6 +109,27 @@ pub fn forward_files_from<R: Read, W: Write>(
     Ok(())
 }
 
+/// This process's standard input, for reading a `--files-from` list.
+///
+/// [`io::Stdin`] takes a descriptor that cannot be read (`EBADF`) for the end of
+/// the input, and such a list would look empty.
+///
+/// # Errors
+///
+/// Fails when the descriptor cannot be duplicated.
+pub fn files_from_stdin() -> io::Result<impl Read> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        let list = io::stdin().as_fd().try_clone_to_owned()?;
+        Ok(std::fs::File::from(list))
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(io::stdin())
+    }
+}
+
 /// Writes a single `--files-from` entry, applying iconv when configured.
 fn write_filesfrom_entry<W: Write>(
     writer: &mut W,

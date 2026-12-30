@@ -19,9 +19,10 @@ use crate::frontend::progress::{ProgressOutputConfig, StderrMode};
 use crate::frontend::{
     arguments::{ChecksumThreadsSetting, ParsedArgs, StopRequest},
     execution::{
-        STREAM_IO_ERROR, SYNTAX_ERROR, chown::ParsedChown, exit_trailer, extract_operands,
-        load_file_list_operands, operand_is_remote, parse_chown_argument,
-        resolve_file_list_entries, resolve_files_from_source, resolve_iconv_setting,
+        FILE_IO_ERROR, FileListError, STREAM_IO_ERROR, SYNTAX_ERROR, chown::ParsedChown,
+        exit_trailer, extract_operands, load_file_list_operands, operand_is_remote,
+        parse_chown_argument, resolve_file_list_entries, resolve_files_from_source,
+        resolve_iconv_setting,
     },
 };
 use core::client::{BatchConfig, BatchMode, HumanReadableMode};
@@ -64,6 +65,31 @@ fn refuse_local_remote_option<Err: Write>(
         Role::Sender.as_str()
     );
     fail_with_message(exit_trailer(STREAM_IO_ERROR, Role::Sender), stderr)
+}
+
+/// Reports a `--files-from` list that opened but cannot be read.
+///
+/// upstream: a sender reads its list with io.c read_line(), one byte at a time
+/// through safe_read(). On a pull io.c forward_filesfrom_data() reads the list,
+/// and filesfrom_error() ends the run.
+fn fail_with_unreadable_list<Err: Write>(
+    error: &io::Error,
+    role: Role,
+    stderr: &mut MessageSink<Err>,
+) -> i32 {
+    let (failure, trailer) = if role == Role::Sender {
+        ("safe_read failed to read 1 bytes", STREAM_IO_ERROR)
+    } else {
+        ("failed to read --files-from input", FILE_IO_ERROR)
+    };
+    let line = logging::rsyserr_io(
+        stderr.brand().client_program_name(),
+        role.as_str(),
+        failure,
+        error,
+    );
+    let _ = stderr.write_escaped_line(&line);
+    fail_with_message(exit_trailer(trailer, role), stderr)
 }
 
 /// Main entry point for CLI-driven transfers: parses all arguments, builds config, and runs.
@@ -163,7 +189,7 @@ impl Pass {
         &mut self,
         files_from: &[std::ffi::OsString],
         from0: bool,
-    ) -> Result<Vec<std::ffi::OsString>, core::message::Message> {
+    ) -> Result<Vec<std::ffi::OsString>, FileListError> {
         if let Some(list) = self.file_list.as_ref().filter(|_| !self.process) {
             return Ok(list.clone());
         }
@@ -844,7 +870,21 @@ where
     } else {
         match pass.file_list_operands(&files_from, from0) {
             Ok(operands) => operands,
-            Err(message) => return Err(fail_with_message(message, stderr)),
+            Err(FileListError::Open(message)) => return Err(fail_with_message(message, stderr)),
+            // upstream: flist.c send_file_list() - a local sender enters its source
+            // before it reads the list. The run goes on with no names and
+            // reports the source.
+            Err(FileListError::Read(_))
+                if remainder.first().is_some_and(|source| {
+                    !operand_is_remote(source)
+                        && engine::local_copy::files_from_base_failure(Path::new(source)).is_some()
+                }) =>
+            {
+                Vec::new()
+            }
+            Err(FileListError::Read(error)) => {
+                return Err(fail_with_unreadable_list(&error, client_role, stderr));
+            }
         }
     };
 

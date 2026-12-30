@@ -31,7 +31,7 @@ pub(crate) use drive::CONNECT_PROGRAM_DAEMON_ONLY_MESSAGE;
 #[cfg(test)]
 pub(crate) use file_list::read_file_list_from_reader;
 pub(crate) use file_list::{
-    load_file_list_operands, operand_is_remote, resolve_file_list_entries,
+    FileListError, load_file_list_operands, operand_is_remote, resolve_file_list_entries,
     resolve_files_from_source,
 };
 pub(crate) use flags::{
@@ -40,7 +40,7 @@ pub(crate) use flags::{
 };
 pub(crate) use module_list::render_module_list;
 pub(crate) use operands::{
-    PROTOCOL_ERROR, STREAM_IO_ERROR, SYNTAX_ERROR, UNSUPPORTED_ERROR, exit_trailer,
+    FILE_IO_ERROR, PROTOCOL_ERROR, STREAM_IO_ERROR, SYNTAX_ERROR, UNSUPPORTED_ERROR, exit_trailer,
     extract_operands, parse_bind_address_argument,
 };
 pub(crate) use options::{

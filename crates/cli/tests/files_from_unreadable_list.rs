@@ -1,0 +1,267 @@
+//! A `--files-from` list that opens but cannot be read ends every route with an
+//! error: exit 12 where the sender reads it, exit 11 on a pull.
+//!
+//! A directory is such a list: it opens like a file, and the first read fails.
+//! So is a descriptor that is open for writing only. The run must not look like
+//! one that had nothing to copy, and must not touch either side.
+//!
+//! Local copy and push also run rsync 3.5.2 against the same expectation where
+//! it is installed. The pull is that of rsync 3.5.3.
+//!
+//! upstream: io.c `safe_read()` exits `RERR_STREAMIO`; `filesfrom_error()`, for
+//! a pull, exits `RERR_FILEIO`.
+#![cfg(unix)]
+
+use std::fs::{self, File};
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use test_support::{
+    UpstreamRsync, UpstreamVersion, create_tempdir, oc_rsync_bin, require_upstream_rsync,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Route {
+    Local,
+    Push,
+    Pull,
+    DaemonPull,
+}
+
+/// What the run gets as its list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum List {
+    /// The name of a directory.
+    Directory,
+    /// A directory on standard input.
+    DirectoryOnStdin,
+    /// A file on standard input that is open for writing only.
+    WriteOnly,
+}
+
+/// rsync 3.5.2 as a second opinion. Elsewhere `poll()` refuses a directory, and
+/// the message differs.
+fn upstream() -> Option<UpstreamRsync> {
+    if cfg!(target_os = "linux") {
+        require_upstream_rsync(UpstreamVersion::V3_5_2)
+    } else {
+        None
+    }
+}
+
+/// How a run ended.
+struct Outcome {
+    code: Option<i32>,
+    /// The `rsync: ` lines without the program name and the working directory.
+    lines: Vec<String>,
+    /// All of standard error, for a failed assertion.
+    stderr: String,
+}
+
+/// Runs `program` with `list` as the list.
+fn copy(program: &Path, route: Route, list: List, option: &str) -> Outcome {
+    copy_from("src/", program, route, list, &[option], false)
+}
+
+/// [`copy`] from the directory `source`.
+///
+/// With `extra` the destination exists and holds files that the source does not
+/// have; they must all be there afterwards.
+fn copy_from(
+    source: &str,
+    program: &Path,
+    route: Route,
+    list: List,
+    options: &[&str],
+    extra: bool,
+) -> Outcome {
+    let guard = create_tempdir();
+    let root = guard.path();
+    fs::create_dir(root.join("src")).expect("mkdir src");
+    fs::write(root.join("src/a"), "a").expect("write");
+    fs::create_dir(root.join("list")).expect("mkdir list");
+    let shell = root.join("rsh");
+    fs::write(&shell, "#!/bin/sh\nshift\nexec \"$@\"\n").expect("write shell");
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let mut command = Command::new(program);
+    command
+        .args(options)
+        .arg("--remove-source-files")
+        .current_dir(root);
+    let (name, stdin) = match list {
+        List::Directory => ("list", Stdio::null()),
+        List::DirectoryOnStdin => {
+            let list = File::open(root.join("list")).expect("open the directory");
+            ("-", list.into())
+        }
+        List::WriteOnly => {
+            let list = File::create(root.join("write-only")).expect("create");
+            ("-", list.into())
+        }
+    };
+    command.arg(format!("--files-from={name}")).stdin(stdin);
+    let (src, dst) = (root.join(source), root.join("dst/"));
+    let kept = [dst.join("extra"), dst.join("d/extra")];
+    if extra {
+        fs::create_dir_all(dst.join("d")).expect("mkdir dst/d");
+        for file in &kept {
+            fs::write(file, "extra").expect("write");
+        }
+    }
+    let remote = |path: &Path| format!("h:{}", path.display());
+    match route {
+        Route::Local => command.arg(&src).arg(&dst),
+        Route::Push => command.arg(&src).arg(remote(&dst)),
+        Route::Pull => command.arg(remote(&src)).arg(&dst),
+        Route::DaemonPull => {
+            let conf = format!("use chroot = no\n[m]\npath = {}\n", root.display());
+            fs::write(root.join("conf"), conf).expect("write conf");
+            let daemon = format!(
+                "{} --daemon --config={}",
+                program.display(),
+                root.join("conf").display()
+            );
+            command.env("RSYNC_CONNECT_PROG", daemon);
+            command.arg(format!("rsync://h/m/{source}")).arg(&dst)
+        }
+    };
+    if matches!(route, Route::Push | Route::Pull) {
+        command
+            .arg("-e")
+            .arg(&shell)
+            .arg("--rsync-path")
+            .arg(program);
+    }
+    let output = command.output().expect("run");
+    if extra {
+        for file in &kept {
+            assert!(file.exists(), "{route:?} {options:?}: {file:?} is gone");
+        }
+        assert!(!dst.join("a").exists(), "{route:?} {options:?}: copied");
+    } else {
+        assert!(!dst.exists(), "{route:?}: the destination was created");
+    }
+    assert!(root.join("src/a").exists(), "{route:?}: the source is gone");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let lines = stderr
+        .lines()
+        .filter_map(|line| line.split_once("rsync: "))
+        .map(|(_, text)| text.replace(&format!("{}/", root.display()), ""))
+        .collect();
+    Outcome {
+        code: output.status.code(),
+        lines,
+        stderr,
+    }
+}
+
+/// WHY: exit 1 told a script that its options were wrong, exit 23 that a part
+/// was copied, and a descriptor that cannot be read passed for an empty list.
+#[test]
+fn a_list_that_cannot_be_read_ends_the_run() {
+    let upstream = upstream();
+    for route in [Route::Local, Route::Push, Route::Pull, Route::DaemonPull] {
+        let sends = matches!(route, Route::Local | Route::Push);
+        let (code, failure) = if sends {
+            (12, "[sender] safe_read failed to read 1 bytes")
+        } else {
+            (11, "[Receiver] failed to read --files-from input")
+        };
+        let programs = [
+            Some(oc_rsync_bin()),
+            upstream
+                .as_ref()
+                .filter(|_| sends)
+                .map(|u| u.binary().to_path_buf()),
+        ];
+        for program in programs.into_iter().flatten() {
+            for (list, errno) in [
+                (List::Directory, "Is a directory (21)"),
+                (List::DirectoryOnStdin, "Is a directory (21)"),
+                (List::WriteOnly, "Bad file descriptor (9)"),
+            ] {
+                for option in ["-r", "-rvvv"] {
+                    let run = copy(&program, route, list, option);
+                    let cell = format!(
+                        "{} {route:?} {list:?} {option}: {}",
+                        program.display(),
+                        run.stderr
+                    );
+                    assert_eq!(run.code, Some(code), "{cell}");
+                    let line = format!("{failure}: {errno}");
+                    assert_eq!(run.lines.first(), Some(&line), "{cell}");
+                }
+            }
+        }
+    }
+}
+
+/// WHY: a local sender enters its source before it reads the list, so a source
+/// that does not exist is the error to report.
+#[test]
+fn a_missing_source_is_reported_before_the_list() {
+    let failed = "[sender] change_dir \"none/\" failed: No such file or directory (2)";
+    let upstream = upstream();
+    for route in [Route::Local, Route::Push] {
+        for list in [List::Directory, List::DirectoryOnStdin] {
+            let cell = format!("{route:?}, {list:?}");
+            let programs = [
+                Some(oc_rsync_bin()),
+                upstream.as_ref().map(|u| u.binary().to_path_buf()),
+            ];
+            for program in programs.into_iter().flatten() {
+                let run = copy_from("none/", &program, route, list, &["-r"], false);
+                let cell = format!("{cell}, {}: {}", program.display(), run.stderr);
+                assert_eq!(run.code, Some(3), "{cell}");
+                assert_eq!(
+                    run.lines.first().map(String::as_str),
+                    Some(failed),
+                    "{cell}"
+                );
+            }
+        }
+    }
+}
+
+/// WHY: the options that delete, and those that split a local copy into a sender
+/// and a server process, must not turn an unreadable list into an empty one.
+/// rsync stops before it looks at the destination.
+#[test]
+fn nothing_is_deleted_when_the_list_cannot_be_read() {
+    let list = "[sender] safe_read failed to read 1 bytes: Is a directory (21)";
+    let source = "[sender] change_dir \"none/\" failed: No such file or directory (2)";
+    let upstream = upstream();
+    for options in [
+        ["-r", "--delete"],
+        ["-r", "--delete-before"],
+        ["-r", "--delete-after"],
+        ["-rvvv", "--delete"],
+        ["--debug=genr", "--delete"],
+        ["-M--debug=genr", "--delete"],
+        // rsync 3.5.2 has no --nice.
+        ["-M--nice=1", "--delete"],
+    ] {
+        let options = ["-r", options[0], options[1]];
+        let upstream = upstream.as_ref().filter(|_| options[1] != "-M--nice=1");
+        for (from, code, line) in [("src/", 12, list), ("none/", 3, source)] {
+            for route in [Route::Local, Route::Push] {
+                let programs = [
+                    Some(oc_rsync_bin()),
+                    upstream.map(|u| u.binary().to_path_buf()),
+                ];
+                for program in programs.into_iter().flatten() {
+                    let run = copy_from(from, &program, route, List::Directory, &options, true);
+                    let cell = format!(
+                        "{from} {route:?} {options:?} {}: {}",
+                        program.display(),
+                        run.stderr
+                    );
+                    assert_eq!(run.code, Some(code), "{cell}");
+                    assert_eq!(run.lines.first().map(String::as_str), Some(line), "{cell}");
+                }
+            }
+        }
+    }
+}

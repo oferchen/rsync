@@ -10,7 +10,9 @@
 //! - `main.c:1340-1348,1550-1553` - `start_filesfrom_forwarding(filesfrom_fd)`
 
 use crate::client::config::{ClientConfig, FilesFromSource};
-use crate::client::error::{ClientError, invalid_argument_error};
+use crate::client::error::{ClientError, invalid_argument_error, program_line_error};
+use crate::exit_code::ExitCode;
+use crate::message::Role;
 
 /// A local `--files-from` list staged for a pull.
 #[derive(Debug)]
@@ -56,11 +58,11 @@ pub(crate) fn read_local_files_from_for_forwarding(
 
     match config.files_from() {
         FilesFromSource::Stdin => {
-            let stdin = std::io::stdin();
-            let mut reader = stdin.lock();
-            protocol::forward_files_from(&mut reader, &mut wire_data, eol_nulls, None).map_err(
-                |e| invalid_argument_error(&format!("failed to read --files-from stdin: {e}"), 23),
-            )?;
+            protocol::files_from_stdin()
+                .and_then(|mut list| {
+                    protocol::forward_files_from(&mut list, &mut wire_data, eol_nulls, None)
+                })
+                .map_err(|error| unreadable_list_error(&error))?;
         }
         FilesFromSource::LocalFile(path) => {
             read_path_into(path, &mut wire_data, eol_nulls)?;
@@ -112,11 +114,19 @@ fn read_path_into(
             23,
         )
     })?;
-    protocol::forward_files_from(&mut file, wire_data, eol_nulls, None).map_err(|e| {
-        invalid_argument_error(
-            &format!("failed to read --files-from {}: {e}", path.display()),
-            23,
-        )
-    })?;
-    Ok(())
+    protocol::forward_files_from(&mut file, wire_data, eol_nulls, None)
+        .map_err(|error| unreadable_list_error(&error))
+}
+
+/// Reports a list that opened but cannot be read.
+///
+/// upstream: io.c filesfrom_error().
+fn unreadable_list_error(error: &std::io::Error) -> ClientError {
+    let role = Role::PreForkReceiver;
+    let line = format!(
+        "[{}] failed to read --files-from input: {}",
+        role.as_str(),
+        logging::upstream_errno_text(error)
+    );
+    program_line_error(line, ExitCode::FileIo, role)
 }
