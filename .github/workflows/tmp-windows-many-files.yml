@@ -41,13 +41,15 @@ jobs:
         uses: ./.github/actions/install-cargo-nextest-windows
 
       - name: Clippy
-        run: cargo clippy --locked --all-targets --all-features --no-deps -p fast_io -p transfer -- -D warnings
+        run: cargo clippy --locked --all-targets --all-features --no-deps -p fast_io -p transfer -p protocol -p rsync_io -p core -p daemon -- -D warnings
 
       - name: Tests
         if: ${{ !cancelled() }}
         run: |
-          cargo nextest run --locked --no-fail-fast --all-features -p fast_io -p transfer -E '
+          cargo nextest run --locked --no-fail-fast --all-features -p fast_io -p transfer -p protocol -p rsync_io -E '
             (package(fast_io) and test(/transport/)) or
+            (package(protocol) and test(/iobuf/)) or
+            (package(rsync_io) and test(/ssh/)) or
             (package(transfer) and test(/iobuf|pipeline|requests_leave_room/))'
 
   rows:
