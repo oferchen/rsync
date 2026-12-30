@@ -269,8 +269,14 @@ fn rename_existing(existing: &Path, backup_path: &Path) -> io::Result<()> {
     fast_io::operator_rename_confined(existing, backup_path, true)
 }
 
+/// A folder where a volume is mounted is not moved: the mount would be gone
+/// from its place. The error is that of `rename(2)` on a mount point, `EBUSY`.
 #[cfg(windows)]
 fn rename_existing(existing: &Path, backup_path: &Path) -> io::Result<()> {
+    const ERROR_BUSY: i32 = 170;
+    if super::is_mounted_folder(existing) {
+        return Err(io::Error::from_raw_os_error(ERROR_BUSY));
+    }
     fs::rename(existing, backup_path)
 }
 

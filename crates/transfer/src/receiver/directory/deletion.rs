@@ -762,7 +762,9 @@ fn remove_recorded_victims(
 ///
 /// Without `--backup` the subtree goes in one anchored recursive removal. If
 /// that fails, the victims are walked one by one so each failure is reported
-/// on the entry that caused it.
+/// on the entry that caused it. A subtree with a mounted folder on Windows is
+/// walked one by one as well: the recursive removal would take the mount away,
+/// the single one is refused.
 ///
 /// upstream: delete.c:282-298 - delete_item() empties the directory through
 /// delete_dir_contents() and removes it only when that left it empty.
@@ -775,7 +777,12 @@ fn remove_doomed_dir(
     backup: &VictimBackupPolicy<'_>,
     am_root: bool,
 ) -> Option<Removal> {
-    let already_attempted = !backup.enabled && {
+    let holds_mount = || {
+        subtree.iter().any(|victim| {
+            victim.is_symlink && super::is_mounted_folder(&dest_dir.join(&victim.rel))
+        })
+    };
+    let already_attempted = !backup.enabled && !holds_mount() && {
         // SEC-1.q2 audit row #6
         #[cfg(unix)]
         let wholesale = fast_io::recursive_unlinkat_via_sandbox_or_fallback(
@@ -809,6 +816,28 @@ fn remove_doomed_dir(
         rel,
         path,
     ))
+}
+
+/// [`std::fs::remove_dir_all`], which would also remove a folder where a volume
+/// is mounted. A tree that holds one is not empty and stays. Its other entries
+/// were deleted before it, each by itself, so there is little left to look at.
+#[cfg(not(unix))]
+fn remove_tree_without_mounts(path: &Path) -> io::Result<()> {
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_symlink() && super::is_mounted_folder(&entry.path()) {
+                return Err(io::Error::from_raw_os_error(
+                    super::obstacle::ERROR_DIR_NOT_EMPTY,
+                ));
+            }
+        }
+    }
+    std::fs::remove_dir_all(path)
 }
 
 /// One listed child: its name, whether it is a directory, whether it is a
@@ -1221,7 +1250,7 @@ impl ReceiverContext {
                     self.config.am_root().is_set(),
                 );
                 #[cfg(not(unix))]
-                let result = std::fs::remove_dir_all(&path);
+                let result = remove_tree_without_mounts(&path);
                 Removal::of(result.map_err(|error| DeleteFailure::new(DeleteStep::Rmdir, error)))
             } else {
                 // upstream: delete.c:323-346 - back up the victim (when

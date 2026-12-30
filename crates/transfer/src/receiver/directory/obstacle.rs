@@ -127,7 +127,7 @@ pub(super) fn is_not_empty(error: &io::Error) -> bool {
 
 /// `rmdir` of a directory with contents, in Windows' numbering.
 #[cfg(windows)]
-const ERROR_DIR_NOT_EMPTY: i32 = 145;
+pub(super) const ERROR_DIR_NOT_EMPTY: i32 = 145;
 
 /// Windows reports a populated directory as `ERROR_DIR_NOT_EMPTY`, which `std`
 /// surfaces as a raw OS error rather than a named `io::ErrorKind`.

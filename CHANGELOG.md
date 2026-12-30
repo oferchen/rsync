@@ -231,6 +231,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 
 #### Windows
 
+- A push or pull with `--delete` no longer unmounts a volume that is mounted at a folder inside a deleted directory. The mount and the directories above it stay, exit 23; with `--backup` it is not moved either (#9703)
 - A push or pull keeps a name that ends in a dot or a space apart from the same name without it. `--inplace`, `--delete` and `--remove-source-files` changed the other file. A file named `NUL` or `CON` is now created under that name; Explorer cannot open it, but `del "\\?\C:\dir\NUL"` removes it. A local copy still confuses these names (#9467, #9468, #9469, #9470, #9471, #9472, #9482)
 - A `--files-from` line or a `-R` operand of a local copy can no longer lead out of the source (`C:\x`, `\x`, `a\..\..\x`). The outside file was copied, or deleted. With a source written `./src`, listed files land where rsync 3.5.2 puts them (#9148, #9488, #9568)
 

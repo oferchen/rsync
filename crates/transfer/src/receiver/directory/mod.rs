@@ -68,6 +68,22 @@ pub(in crate::receiver) fn dest_entry_exists(
     }
 }
 
+/// Whether another volume is mounted at the destination entry `path`, whoever
+/// mounted it: such a folder looks like a symlink to `std`. Always `false` off
+/// Windows, where a mount point is a directory.
+pub(in crate::receiver) fn is_mounted_folder(path: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    {
+        use metadata::windows::{ReparseKind, classify_path};
+        matches!(classify_path(path), Ok(ReparseKind::MountPoint))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 /// Chmod the destination entry `path` through the sandbox (upstream:
 /// syscall.c `do_chmod_at()`), on the path when it lies outside `dest_dir`.
 #[cfg(unix)]
