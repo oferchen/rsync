@@ -90,7 +90,7 @@ pub(in crate::local_copy) fn finalize_guard_and_metadata(
                 "renaming temp file to {}",
                 destination_path.display()
             );
-            let cross_device = guard.commit()?;
+            let cross_device = guard.commit_with(writer_for_metadata)?;
             #[cfg(all(test, target_os = "linux"))]
             crate::local_copy::overrides::run_after_commit_hook(&destination_path);
             // After a cross-device commit the destination is a new inode created

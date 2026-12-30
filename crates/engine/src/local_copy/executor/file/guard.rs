@@ -248,25 +248,23 @@ pub fn remove_incomplete_destination(destination: &Path) {
 /// the installed session policy itself (`fast_io::confinement`), so an
 /// opted-out session keeps following exactly as before.
 ///
-/// The mode stays `0o666` so the umask still decides the created bits, matching
-/// what `OpenOptions::create_new` did; this change is about WHICH path is
-/// resolved, not what permissions land on the temp.
-fn create_new_temp(path: &Path, operator_path: bool) -> io::Result<fs::File> {
+/// The umask limits `mode`, which Windows does not use.
+fn create_new_temp(path: &Path, operator_path: bool, mode: u32) -> io::Result<fs::File> {
     #[cfg(windows)]
     {
         // Windows was already hardened here; the walk is the Unix counterpart.
-        let _ = operator_path;
+        let _ = (operator_path, mode);
         fast_io::create_new_no_follow(path)
     }
     #[cfg(not(windows))]
     {
         if operator_path {
-            return fast_io::operator_open_create_new(path, 0o666);
+            return fast_io::operator_open_create_new(path, mode);
         }
         // Beside the destination the temp is named relative to the entered
         // directory, as upstream's `open_tmpfile()` names it relative to the
         // cwd `change_dir()` entered (`receiver.c:434`).
-        fast_io::destination_at::create_new(path, 0o666)
+        fast_io::destination_at::create_new(path, mode)
     }
 }
 
@@ -371,9 +369,12 @@ fn cross_device_move(
 /// a filesystem can accept `O_TMPFILE` and still refuse the `linkat` that gives
 /// the inode a name (a filesystem without hard links reports `EPERM`, an
 /// interposed or restricted `linkat` reports `EOPNOTSUPP`, an old kernel
-/// `ENOSYS`). Upstream never reaches this state - `receiver.c` only ever stages
-/// into a named temp - so aborting here would lose a file no upstream run can
-/// lose.
+/// `ENOSYS`). `ENOENT` means that the `/proc/self/fd` name `linkat` starts from
+/// does not resolve; `fast_io::o_tmpfile_available` already leaves out a system
+/// without `/proc`. A destination directory that is gone reports the same, and
+/// then the named temp fails as well. Upstream never reaches this
+/// state - `receiver.c` only ever stages into a named temp - so aborting here
+/// would lose a file no upstream run can lose.
 ///
 /// The set is deliberately narrow. A confinement refusal reports `ELOOP`
 /// (`fast_io::confined_link_anonymous`) and stays fatal: degrading it would
@@ -383,7 +384,12 @@ fn cross_device_move(
 fn anonymous_publish_unsupported(error: &io::Error) -> bool {
     matches!(
         error.raw_os_error(),
-        Some(fast_io::errno::EOPNOTSUPP | fast_io::errno::EPERM | fast_io::errno::ENOSYS)
+        Some(
+            fast_io::errno::EOPNOTSUPP
+                | fast_io::errno::EPERM
+                | fast_io::errno::ENOSYS
+                | fast_io::errno::ENOENT
+        )
     )
 }
 
@@ -595,6 +601,25 @@ impl DestinationWriteGuard {
         temp_dir: Option<&Path>,
         dest_root: Option<&Path>,
     ) -> Result<(Self, fs::File), LocalCopyError> {
+        Self::new_named(
+            destination,
+            partial,
+            partial_dir,
+            temp_dir,
+            dest_root,
+            0o666,
+        )
+    }
+
+    /// [`new_confined`](Self::new_confined) for a temp created with `mode`.
+    fn new_named(
+        destination: &Path,
+        partial: bool,
+        partial_dir: Option<&Path>,
+        temp_dir: Option<&Path>,
+        dest_root: Option<&Path>,
+        mode: u32,
+    ) -> Result<(Self, fs::File), LocalCopyError> {
         let partial_kind = if partial {
             match partial_dir {
                 Some(dir) => {
@@ -624,7 +649,7 @@ impl DestinationWriteGuard {
         // partial only appears at its final resting place on interrupt/success.
         loop {
             let temp_path = temp_name_with_suffix(destination, temp_dir, &temp_suffix());
-            match create_new_temp(&temp_path, temp_dir.is_some()) {
+            match create_new_temp(&temp_path, temp_dir.is_some(), mode) {
                 Ok(file) => {
                     let final_path = destination.to_path_buf();
                     // upstream: receiver.c:1395 `cleanup_set()` names every
@@ -809,7 +834,9 @@ impl DestinationWriteGuard {
         dest_root: Option<&Path>,
     ) -> Result<(Self, fs::File), LocalCopyError> {
         let dir = destination.parent().unwrap_or(Path::new("."));
-        let file = fast_io::open_anonymous_tmpfile(dir, 0o644)
+        // The file has its final name before its owner and mode are set.
+        // upstream: receiver.c open_tmpfile() - `INITACCESSPERMS`, 0700
+        let file = fast_io::open_anonymous_tmpfile(dir, 0o600)
             .map_err(|error| LocalCopyError::io("open anonymous temp file", destination, error))?;
         // Clone the fd so the guard retains one for linkat while the caller
         // writes through the other. Both refer to the same anonymous inode.
@@ -976,7 +1003,23 @@ impl DestinationWriteGuard {
     /// - The rename, linkat, or copy operation fails
     /// - The destination cannot be removed
     /// - Permission is denied
-    pub fn commit(mut self) -> Result<bool, LocalCopyError> {
+    pub fn commit(self) -> Result<bool, LocalCopyError> {
+        self.commit_with(&mut None)
+    }
+
+    /// [`commit`](Self::commit) for a caller that sets the attributes through
+    /// `writer`, the open staged file. When the data had to go to another file,
+    /// `writer` is that file afterwards.
+    ///
+    /// # Errors
+    ///
+    /// As [`commit`](Self::commit).
+    pub(crate) fn commit_with(
+        mut self,
+        writer: &mut Option<fs::File>,
+    ) -> Result<bool, LocalCopyError> {
+        #[cfg(not(target_os = "linux"))]
+        let _ = writer;
         // Extract values from strategy before calling methods on self,
         // to avoid borrowing self.strategy and self simultaneously.
         enum CommitAction {
@@ -1047,10 +1090,7 @@ impl DestinationWriteGuard {
                 cross
             }
             #[cfg(target_os = "linux")]
-            CommitAction::Anonymous(file) => {
-                self.commit_anonymous(file)?;
-                false
-            }
+            CommitAction::Anonymous(file) => self.commit_anonymous(file, writer)?,
         };
         self.committed = true;
         Ok(cross_device)
@@ -1146,9 +1186,14 @@ impl DestinationWriteGuard {
     /// When `linkat` reports that the platform cannot publish an anonymous inode
     /// at all, the commit degrades to a named temp file
     /// ([`commit_anonymous_via_named_temp`](Self::commit_anonymous_via_named_temp))
-    /// instead of failing the transfer.
+    /// instead of failing the transfer. `writer` and the result are those of
+    /// [`commit_with`](Self::commit_with).
     #[cfg(target_os = "linux")]
-    fn commit_anonymous(&self, file: Option<fs::File>) -> Result<(), LocalCopyError> {
+    fn commit_anonymous(
+        &self,
+        file: Option<fs::File>,
+        writer: &mut Option<fs::File>,
+    ) -> Result<bool, LocalCopyError> {
         let file = file.ok_or_else(|| {
             LocalCopyError::io(
                 "finalise anonymous temp file",
@@ -1184,9 +1229,9 @@ impl DestinationWriteGuard {
         };
 
         match published {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(false),
             Err(error) if anonymous_publish_unsupported(&error) => {
-                self.commit_anonymous_via_named_temp(&file)
+                self.commit_anonymous_via_named_temp(&file, writer)
             }
             Err(error) => Err(LocalCopyError::io(
                 "finalise anonymous temp file",
@@ -1203,16 +1248,26 @@ impl DestinationWriteGuard {
     /// confined rename every non-Linux run uses. That reuses
     /// [`new_confined`](Self::new_confined) and [`commit`](Self::commit)
     /// wholesale, so the degraded path cannot drift from the primary one.
+    ///
+    /// `writer` becomes the open temp: the caller sets the owner, the times and
+    /// the mode through it. Until then only its owner may open it.
+    ///
+    /// upstream: receiver.c open_tmpfile() - `INITACCESSPERMS`, 0700
     #[cfg(target_os = "linux")]
-    fn commit_anonymous_via_named_temp(&self, file: &fs::File) -> Result<(), LocalCopyError> {
+    fn commit_anonymous_via_named_temp(
+        &self,
+        file: &fs::File,
+        writer: &mut Option<fs::File>,
+    ) -> Result<bool, LocalCopyError> {
         use std::io::{Seek, SeekFrom, Write};
 
-        let (guard, mut temp) = Self::new_confined(
+        let (guard, mut temp) = Self::new_named(
             &self.final_path,
             false,
             None,
             None,
             self.dest_root.as_deref(),
+            0o600,
         )?;
         let staging = guard.staging_path().to_path_buf();
         let mut staged = file;
@@ -1222,8 +1277,8 @@ impl DestinationWriteGuard {
             temp.flush()
         };
         copy().map_err(|error| LocalCopyError::io("copy file", staging, error))?;
-        drop(temp);
-        guard.commit().map(|_| ())
+        *writer = Some(temp);
+        guard.commit()
     }
 
     /// Returns the final destination path.
@@ -2143,6 +2198,133 @@ mod tests {
                 leftovers.is_empty(),
                 "the degraded commit must leave no temp behind: {leftovers:?}"
             );
+        }
+
+        /// WHY: the file gets its name before its owner and mode. Until then
+        /// nobody else may open it, whatever the mode is going to be.
+        #[test]
+        fn a_linked_copy_is_private_until_its_mode_is_set() {
+            use crate::local_copy::{LocalCopyExecution, LocalCopyOptions, LocalCopyPlan};
+            use std::os::unix::fs::PermissionsExt;
+
+            let mode_of = |path: &Path| {
+                let found = fs::symlink_metadata(path).expect("lstat");
+                found.permissions().mode() & 0o7777
+            };
+            for (perms, mode) in [(true, 0o600), (true, 0o644), (false, 0o700)] {
+                let temp = tempdir().expect("tempdir");
+                let (source, dest) = (temp.path().join("s"), temp.path().join("d"));
+                assert!(o_tmpfile_supported(temp.path()), "needs O_TMPFILE");
+                fs::write(&source, b"new data").expect("source");
+                fs::set_permissions(&source, fs::Permissions::from_mode(mode)).expect("chmod");
+
+                let at_first = std::rc::Rc::new(std::cell::Cell::new(None));
+                let seen = std::rc::Rc::clone(&at_first);
+                crate::local_copy::overrides::set_after_commit_hook(move |path| {
+                    seen.set(Some(mode_of(path)));
+                });
+                let operands = [source.into_os_string(), dest.clone().into_os_string()];
+                let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+                let options = LocalCopyOptions::default().permissions(perms);
+                plan.execute_with_options(LocalCopyExecution::Apply, options)
+                    .expect("copy");
+
+                assert_eq!(at_first.get(), Some(0o600), "perms {perms} mode {mode:o}");
+                assert_eq!(mode_of(&dest), mode, "perms {perms}");
+            }
+        }
+
+        /// WHY: the caller sets the owner, the times and the mode through the
+        /// file it holds open. When the data went to a second file, that must be
+        /// the one, and nobody else may open it before.
+        #[test]
+        fn a_degraded_commit_returns_the_private_file_that_holds_the_data() {
+            use std::os::unix::fs::MetadataExt;
+
+            for errno in [fast_io::errno::EPERM, fast_io::errno::ENOENT] {
+                let temp = tempdir().expect("tempdir");
+                let dest = temp.path().join("f");
+                assert!(o_tmpfile_supported(temp.path()), "needs O_TMPFILE");
+                let (guard, mut file) =
+                    DestinationWriteGuard::new_anonymous(&dest, None).expect("guard");
+                file.write_all(b"payload").expect("write");
+                let mut writer = Some(file);
+
+                let forced = ForceLinkErrno::new(errno);
+                assert!(!guard.commit_with(&mut writer).expect("commit"));
+                drop(forced);
+
+                let held = writer.expect("an open file").metadata().expect("fstat");
+                let named = fs::symlink_metadata(&dest).expect("lstat");
+                assert_eq!(
+                    (held.dev(), held.ino()),
+                    (named.dev(), named.ino()),
+                    "errno {errno}"
+                );
+                assert_eq!(named.mode() & 0o7777, 0o600, "errno {errno}");
+            }
+        }
+
+        /// WHY: a second file that is copied once more, to another file system,
+        /// is not the open one. The caller must learn it and go by name.
+        #[test]
+        fn a_degraded_commit_reports_a_move_to_another_filesystem() {
+            let temp = tempdir().expect("tempdir");
+            let dest = temp.path().join("f");
+            assert!(o_tmpfile_supported(temp.path()), "needs O_TMPFILE");
+            let (guard, mut file) =
+                DestinationWriteGuard::new_anonymous(&dest, None).expect("guard");
+            file.write_all(b"payload").expect("write");
+
+            let _link = ForceLinkErrno::new(fast_io::errno::EPERM);
+            let _rename = ForceExdev::new();
+            assert!(guard.commit_with(&mut Some(file)).expect("commit"));
+            assert_eq!(fs::read(&dest).expect("read"), b"payload");
+        }
+
+        /// WHY: a private file must not become readable, and a copy without its
+        /// time is copied again in every run. Both happened, with exit 0.
+        ///
+        /// upstream: rsync.c finish_transfer() - set_file_attrs() on the file that
+        /// is renamed into place
+        #[test]
+        fn a_copy_that_cannot_be_linked_gets_its_attributes() {
+            use crate::local_copy::{LocalCopyExecution, LocalCopyOptions, LocalCopyPlan};
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+            for (perms, mode, old_mode, wanted) in [
+                (true, 0o600, None, 0o600),
+                (true, 0o755, Some(0o604), 0o755),
+                (false, 0o600, None, 0o600),
+                (false, 0o644, Some(0o604), 0o604),
+            ] {
+                let cell = format!("perms {perms} mode {mode:o} old {old_mode:?}");
+                let temp = tempdir().expect("tempdir");
+                let (source, dest) = (temp.path().join("s"), temp.path().join("d"));
+                assert!(o_tmpfile_supported(temp.path()), "needs O_TMPFILE");
+                fs::write(&source, b"new data").expect("source");
+                fs::set_permissions(&source, fs::Permissions::from_mode(mode)).expect("chmod");
+                let time = filetime::FileTime::from_unix_time(1_600_000_000, 0);
+                ::test_support::file_times::set_file_mtime(&source, time).expect("source time");
+                if let Some(old_mode) = old_mode {
+                    fs::write(&dest, b"old").expect("old file");
+                    fs::set_permissions(&dest, fs::Permissions::from_mode(old_mode))
+                        .expect("chmod");
+                }
+
+                let operands = [source.into_os_string(), dest.clone().into_os_string()];
+                let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+                let options = LocalCopyOptions::default().permissions(perms).times(true);
+                let forced = ForceLinkErrno::new(fast_io::errno::EPERM);
+                plan.execute_with_options(LocalCopyExecution::Apply, options)
+                    .expect(&cell);
+                drop(forced);
+
+                let found = fs::symlink_metadata(&dest).expect(&cell);
+                assert_eq!(fs::read(&dest).expect(&cell), b"new data", "{cell}");
+                assert_eq!(found.mode() & 0o7777, wanted, "{cell}");
+                assert_eq!(found.mtime(), 1_600_000_000, "{cell}");
+            }
         }
 
         /// The degrade is keyed on "the platform cannot publish an anonymous
