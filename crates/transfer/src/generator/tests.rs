@@ -7,6 +7,8 @@ use super::delta::{
     write_delta_with_compression,
 };
 use super::file_list::apply_permutation_in_place;
+#[cfg(unix)]
+use super::file_list::{NameType, SourceOutcome};
 use super::ndx_map::NdxMap;
 use super::protocol_io::{
     calculate_duration_ms, read_signature_blocks, read_signature_blocks_keepalive,
@@ -4282,7 +4284,7 @@ mod files_from {
             let start = ctx.file_list().len();
             let sent =
                 ctx.walk_source_entry(&entry.base, &entry.path, true, entry.name_type, false);
-            assert!(sent.unwrap());
+            assert_ne!(sent.unwrap(), SourceOutcome::Skipped);
             ctx.put_parents_ahead_of_line(entry, start, &mut last_parent)
                 .unwrap();
             if start == 0 {
@@ -4538,7 +4540,7 @@ mod files_from {
                 .expect("the list is active");
             let line = &entries[0];
             let sent = ctx.walk_source_entry(&line.base, &line.path, true, line.name_type, false);
-            assert!(sent.unwrap(), "{cell}");
+            assert_eq!(sent.unwrap(), SourceOutcome::Walked, "{cell}");
             assert_eq!(ctx.file_list().len(), 1, "{cell}");
 
             std::fs::rename(src.join("d"), top.join("moved")).unwrap();
@@ -11102,6 +11104,350 @@ mod xattr_request_reread {
         let (data, frames) = respond(&mut ctx, &mut lists, pending, ndx);
         assert_eq!(frames, failure_frames(&path, LOCAL, MISSING, "f"));
         assert_eq!(data, response_for(num, &[]));
+    }
+}
+
+/// A daemon's `--relative` operand `./d/./f` is split at its second `/./` only
+/// where upstream sanitizes operands: without a chroot, or in one with an inner
+/// `/./` path. In a plain chroot the module root is `/`, `sanitize_paths` stays
+/// off, and upstream splits in front of `d`.
+///
+/// upstream: clientserver.c:963-964, :1107-1108; flist.c:2904-2905, :2951-2958
+#[cfg(unix)]
+#[test]
+fn daemon_operand_is_split_where_upstream_sanitizes_it() {
+    let temp = test_support::create_tempdir();
+    fs::create_dir(temp.path().join("d")).unwrap();
+    fs::write(temp.path().join("d/f"), "x").unwrap();
+    for (sanitize, sent) in [(true, "f"), (false, "d/f")] {
+        let mut config = test_config();
+        config.flags.recursive = true;
+        config.flags.relative = true;
+        config.sanitize_paths = sanitize;
+        config.connection.is_daemon_connection = true;
+        config.connection.daemon_module = Some("mymod".to_owned());
+        config.connection.daemon_module_root = Some(temp.path().to_path_buf());
+        config.connection.served_root = Some(crate::config::ServedRoot::new(
+            temp.path().to_path_buf(),
+            false,
+        ));
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        ctx.build_file_list(&[temp.path().join("./d/./f")]).unwrap();
+        let last = ctx.file_list().last().expect("one entry").path().to_owned();
+        assert_eq!(last, Path::new(sent), "sanitize_paths = {sanitize}");
+    }
+}
+
+/// A context that serves `root` as a daemon module with the exclude rules `rules`.
+#[cfg(unix)]
+fn module_context(root: &Path, relative: bool, rules: &[&str]) -> GeneratorContext {
+    let mut config = test_config();
+    config.flags.recursive = false;
+    config.flags.relative = relative;
+    config.connection.is_daemon_connection = true;
+    config.connection.daemon_module = Some("mymod".to_owned());
+    config.connection.daemon_module_root = Some(root.to_path_buf());
+    config.connection.served_root = Some(crate::config::ServedRoot::new(root.to_path_buf(), false));
+    let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+    let rules = rules
+        .iter()
+        .map(|rule| ::filters::FilterRule::exclude(*rule));
+    ctx.filter_chain
+        .set_daemon_filter_gate(::filters::FilterSet::from_rules(rules).unwrap());
+    ctx.filter_chain.set_daemon_gate_root(root);
+    ctx
+}
+
+/// Names of the file list as sent, sorted.
+#[cfg(unix)]
+fn sent_names(ctx: &GeneratorContext) -> Vec<String> {
+    let mut names: Vec<_> = ctx
+        .file_list()
+        .iter()
+        .map(|entry| entry.path().display().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The rules' answers for the previous line's directories are reused, so a list
+/// that jumps between directories must send what each line alone sends.
+#[cfg(unix)]
+#[test]
+fn files_from_lines_that_alternate_between_directories_are_judged_one_by_one() {
+    let temp = test_support::create_tempdir();
+    let root = temp.path();
+    let lines = [
+        "a/ok/d/f1",
+        "b/hid/d/f2",
+        "a/ok/d/f3",
+        "a/hid/f4",
+        "b/ok/f5",
+        "a/ok/hid/f6",
+        "a/ok/g/f7",
+        "b/only/d/f8",
+        "a/only/d/f9",
+        "b/only/f10",
+        "a/ok/d/hid",
+    ];
+    for line in lines {
+        fs::create_dir_all(root.join(line).parent().unwrap()).unwrap();
+        fs::write(root.join(line), line).unwrap();
+    }
+    let rules = ["hid", "/b/only/"];
+    for (relative, anchor) in [(true, false), (true, true), (false, false)] {
+        let entries: Vec<_> = lines
+            .iter()
+            .map(|line| {
+                let (dir, name) = line.split_once('/').unwrap();
+                let (base, path) = match (relative, anchor) {
+                    (true, false) => (root.to_path_buf(), root.join(line)),
+                    (true, true) => (root.join(dir), root.join(dir).join(name)),
+                    _ => (
+                        root.join(line).parent().unwrap().to_path_buf(),
+                        root.join(line),
+                    ),
+                };
+                super::filters::FilesFromEntry {
+                    base,
+                    path,
+                    name_type: NameType::Normal,
+                    implied_dot: false,
+                }
+            })
+            .collect();
+        let mut alone = std::collections::BTreeSet::new();
+        for entry in &entries {
+            let mut ctx = module_context(root, relative, &rules);
+            ctx.build_file_list_with_base(root, std::slice::from_ref(entry))
+                .unwrap();
+            alone.extend(sent_names(&ctx));
+        }
+        let mut ctx = module_context(root, relative, &rules);
+        ctx.build_file_list_with_base(root, &entries).unwrap();
+        let mut together = sent_names(&ctx);
+        together.dedup();
+        assert_eq!(
+            together,
+            alone.into_iter().collect::<Vec<_>>(),
+            "relative = {relative}, anchor = {anchor}"
+        );
+        for (line, sent) in lines.iter().zip([1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0]) {
+            let name = line.rsplit('/').next().unwrap();
+            let found = together
+                .iter()
+                .filter(|path| path.rsplit('/').next() == Some(name))
+                .count();
+            assert_eq!(
+                found, sent,
+                "{line}: relative = {relative}, anchor = {anchor}"
+            );
+        }
+    }
+}
+
+/// A `--files-from` line with a trailing slash lists the directory's contents,
+/// but not when the module hides the directory: under `--delete-missing-args`
+/// only the name the client gave goes out, as a missing entry without a size.
+///
+/// upstream: flist.c:3030-3048 clears the `stat` of a hidden argument, so
+/// :3090 sees no directory.
+#[cfg(unix)]
+#[test]
+fn files_from_line_for_a_hidden_directory_never_lists_its_contents() {
+    let temp = test_support::create_tempdir();
+    let root = temp.path();
+    for dir in ["hid/sub", "s/hid/sub"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+        fs::write(root.join(dir).join("y"), "secret").unwrap();
+        fs::write(root.join(dir).parent().unwrap().join("x"), "secret").unwrap();
+    }
+    for inc_recurse in [true, false] {
+        for (rule, base, name) in [
+            ("/hid", "", "hid"),
+            ("hid", "", "hid"),
+            ("/s/hid", "s", "hid"),
+            ("/s/hid", "", "s/hid"),
+            ("hid", "", "s/hid"),
+        ] {
+            let base = if base.is_empty() {
+                root.to_path_buf()
+            } else {
+                root.join(base)
+            };
+            let mut entries = files_from_entries(&base, vec![base.join(name)]);
+            entries[0].name_type = NameType::SlashEnding;
+            let mut ctx = module_context(root, true, &[rule]);
+            ctx.config.file_selection.delete_missing_args = true;
+            ctx.compat_flags = inc_recurse.then_some(protocol::CompatibilityFlags::INC_RECURSE);
+            ctx.build_file_list_with_base(&base, &entries).unwrap();
+            let context = format!("{rule}: {name}, incremental recursion {inc_recurse}");
+            for entry in ctx.file_list() {
+                let sent = entry.path();
+                assert!(
+                    !sent.ends_with("x") && !sent.ends_with("sub") && !sent.ends_with("y"),
+                    "{context}: sent {}",
+                    sent.display()
+                );
+                if sent.ends_with("hid") {
+                    assert_eq!((entry.mode(), entry.size()), (0, 0), "{context}");
+                }
+            }
+        }
+    }
+}
+
+/// Under `--delete-missing-args` a hidden name stays out of the list, but its
+/// parents go out down to the first one the module hides.
+///
+/// upstream: flist.c:3079-3089 queues the name on its parent after sending it,
+/// and :2695-2705 drops the name when that parent's list is built.
+#[cfg(unix)]
+#[test]
+fn hidden_operand_under_delete_missing_args_sends_its_visible_parents() {
+    let temp = test_support::create_tempdir();
+    let root = temp.path();
+    fs::create_dir_all(root.join("s/d/e")).unwrap();
+    fs::write(root.join("s/d/e/x"), "secret").unwrap();
+    for (rule, sent) in [
+        ("/s/d/e/x", &["s", "s/d", "s/d/e"][..]),
+        ("x", &["s", "s/d", "s/d/e"]),
+        ("/s/d/e", &["s", "s/d"]),
+        ("/s/d", &["s"]),
+        ("/s", &[]),
+    ] {
+        for files_from in [false, true] {
+            let mut ctx = module_context(root, true, &[rule]);
+            ctx.config.file_selection.delete_missing_args = true;
+            ctx.compat_flags = Some(protocol::CompatibilityFlags::INC_RECURSE);
+            let name = root.join("s/d/e/x");
+            if files_from {
+                let line = files_from_entries(root, vec![name]);
+                ctx.build_file_list_with_base(root, &line).unwrap();
+            } else {
+                ctx.build_file_list(&[name]).unwrap();
+            }
+            let context = format!("{rule}, in a list: {files_from}");
+            assert_eq!(sent_names(&ctx), sent, "{context}");
+            assert!(
+                ctx.file_list()
+                    .iter()
+                    .all(protocol::flist::FileEntry::is_dir),
+                "{context}"
+            );
+        }
+    }
+}
+
+/// WHY: a hidden name counts as missing, and a missing name under
+/// `--delete-missing-args` makes the client delete its copy. The module's rules
+/// are part of the general ones, too, but there a rule from a merged file is
+/// compared with the name that is sent, `d/x`. Only the name in the module,
+/// `s/d/x`, tells that this file is hidden and not gone.
+#[cfg(unix)]
+#[test]
+fn a_file_hidden_by_its_name_in_the_module_is_not_sent_as_missing() {
+    let temp = test_support::create_tempdir();
+    let root = temp.path();
+    let base = root.join("s");
+    fs::create_dir_all(base.join("d")).unwrap();
+    fs::write(base.join("d/x"), "secret").unwrap();
+    let rules = || {
+        let rule = ::filters::FilterRule::exclude("/s/d/x");
+        ::filters::FilterSet::from_rules([rule]).unwrap()
+    };
+
+    let mut ctx = module_context(root, true, &[]);
+    ctx.filter_chain = ::filters::FilterChain::new(rules());
+    ctx.filter_chain.set_daemon_filter_gate(rules());
+    ctx.filter_chain.set_daemon_gate_root(root);
+    ctx.config.file_selection.delete_missing_args = true;
+    ctx.compat_flags = Some(protocol::CompatibilityFlags::INC_RECURSE);
+    let line = files_from_entries(&base, vec![base.join("d/x")]);
+    ctx.build_file_list_with_base(&base, &line).unwrap();
+
+    assert_eq!(sent_names(&ctx), ["d"]);
+}
+
+/// What a name is on disk is read for every line. A base that starts to lead
+/// elsewhere, and a file that becomes a directory a rule hides, are both seen.
+#[cfg(unix)]
+#[test]
+fn files_from_line_sees_a_change_made_after_the_line_before_it() {
+    let temp = test_support::create_tempdir();
+    let root = temp.path();
+    for (dir, content) in [("one", "1"), ("two", "22")] {
+        fs::create_dir(root.join(dir)).unwrap();
+        fs::write(root.join(dir).join("f"), content).unwrap();
+    }
+    let link = root.join("link");
+    std::os::unix::fs::symlink("one", &link).unwrap();
+    fs::write(root.join("x"), "x").unwrap();
+
+    let mut ctx = module_context(root, false, &["x/"]);
+    let send = |ctx: &mut GeneratorContext, base: &Path, name: &str| {
+        ctx.walk_source_entry(base, &base.join(name), true, NameType::Normal, false)
+            .unwrap()
+    };
+    assert_eq!(send(&mut ctx, &link, "f"), SourceOutcome::Walked);
+    assert_eq!(send(&mut ctx, root, "x"), SourceOutcome::Walked);
+
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("two", &link).unwrap();
+    fs::remove_file(root.join("x")).unwrap();
+    fs::create_dir(root.join("x")).unwrap();
+    assert_eq!(send(&mut ctx, &link, "f"), SourceOutcome::Walked);
+    assert_eq!(
+        send(&mut ctx, root, "x"),
+        SourceOutcome::Skipped,
+        "a directory `x` is hidden"
+    );
+
+    let sizes: Vec<_> = ctx
+        .file_list()
+        .iter()
+        .map(protocol::flist::FileEntry::size)
+        .collect();
+    assert_eq!(sizes, [1, 1, 2]);
+}
+
+/// A per-directory filter file that appears between two lines applies to the
+/// second one.
+#[cfg(unix)]
+#[test]
+fn files_from_line_reads_a_filter_file_that_appeared_after_the_line_before_it() {
+    let temp = test_support::create_tempdir();
+    let root = temp.path();
+    let dir = root.join("d");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("a"), "a").unwrap();
+    let mut ctx = module_context(root, true, &["/hid"]);
+    ctx.config.flags.recursive = true;
+    ctx.filter_chain
+        .add_merge_config(::filters::DirMergeConfig::new(".f"));
+    for expected in [vec!["d", "d/a"], vec!["d", "d/.f"]] {
+        ctx.clear_file_list();
+        assert_eq!(
+            ctx.walk_source_entry(root, &dir, true, NameType::Normal, false)
+                .unwrap(),
+            SourceOutcome::Walked
+        );
+        assert_eq!(sent_names(&ctx), expected);
+        fs::write(dir.join(".f"), "- a\n").unwrap();
+    }
+}
+
+/// A root daemon serves a module as `.`, and the directory half of an operand
+/// may come without that prefix. The rules judge both spellings.
+#[cfg(unix)]
+#[test]
+fn a_module_served_from_its_working_directory_hides_a_relative_directory() {
+    for dir in ["src", "./src", "src/generator", "./src/generator"] {
+        for (rule, hidden) in [("/src", true), ("/other", false)] {
+            let mut ctx = module_context(Path::new("."), false, &[rule]);
+            let refused = ctx.refuses_hidden_operand_dir(Path::new(dir));
+            assert_eq!(refused, hidden, "{rule}: {dir}");
+        }
     }
 }
 

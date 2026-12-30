@@ -51,85 +51,54 @@ fn daemon_request(client_args: &[String]) -> Option<String> {
     request
 }
 
+/// A list of arguments as the client sent it, and the paths that it names
+/// ([`expand_request_paths`]).
+type RequestList<'a> = (&'a [String], &'a RequestPaths);
+
 /// What `pre-xfer exec` and the name converter learn about a request: the
 /// values of `RSYNC_REQUEST` and `RSYNC_ARG<n>`.
 #[derive(Debug, Default)]
 struct HookRequest {
     request: String,
-    arguments: Vec<String>,
+    /// A name found by a wildcard need not be valid UTF-8.
+    arguments: Vec<OsString>,
 }
 
 impl HookRequest {
     /// Builds both values from the last list that the client sent, and
     /// `arguments` also from the `early` list of a client that used `-s`.
     ///
-    /// `module_root` is where the session finds the module now. `sanitize`
-    /// says whether paths are taken relative to it, as opposed to a module
-    /// that is the root of a chroot.
+    /// `sanitize` says whether paths are taken relative to the module, as
+    /// opposed to a module that is the root of a chroot.
     ///
     /// upstream: io.c:1601-1633 `read_args()` puts `rsyncd` first and passes
     /// each line after the `.` through `glob_expand_module()`
     /// (util1.c:1017-1050), which removes the module's name.
     /// clientserver.c:653-654 names a missing request, and :657-665 writes the
     /// words of both lists.
-    fn new(
-        early: &[String],
-        client_args: &[String],
-        module_name: &str,
-        module_root: &std::path::Path,
-        sanitize: bool,
-    ) -> Self {
-        let mut arguments = vec!["rsyncd".to_owned()];
-        for list in [early, client_args] {
-            let options = list.iter().position(|arg| arg == ".");
-            let options = options.map_or(list.len(), |dot| dot + 1);
-            arguments.extend_from_slice(&list[..options]);
-            for tail in extract_module_relative_paths(list, module_name) {
-                for path in expand_hook_path(module_root, &tail) {
-                    arguments.push(match path.as_str() {
-                        _ if sanitize => path,
-                        "." => "/".to_owned(),
-                        _ => format!("/{path}"),
-                    });
+    fn new(early: RequestList<'_>, last: RequestList<'_>, sanitize: bool) -> Self {
+        let mut arguments = vec![OsString::from("rsyncd")];
+        for (words, paths) in [early, last] {
+            let options = words.iter().position(|arg| arg == ".");
+            let options = options.map_or(words.len(), |dot| dot + 1);
+            arguments.extend(words[..options].iter().map(OsString::from));
+            for (place, path) in paths.words.iter().enumerate() {
+                // Only an operand loses the module's name, which leaves a `/`.
+                if sanitize || place < paths.first_operand {
+                    arguments.push(path.clone());
+                    continue;
                 }
+                let mut rooted = OsString::from("/");
+                if path != "." {
+                    rooted.push(path);
+                }
+                arguments.push(rooted);
             }
         }
         Self {
-            request: daemon_request(client_args).unwrap_or_else(|| EARLY_EXEC_REQUEST.to_owned()),
+            request: daemon_request(last.0).unwrap_or_else(|| EARLY_EXEC_REQUEST.to_owned()),
             arguments,
         }
-    }
-}
-
-/// Cleans a path below the module and expands its wildcards. A pattern that
-/// matches nothing is kept. The names are joined with `/` on every platform,
-/// as the client writes them.
-///
-/// The paths come from the same expansion as the sources of the transfer, so a
-/// hook sees every path that is sent.
-///
-/// upstream: util1.c:968-1014 `glob_expand()`
-fn expand_hook_path(module_root: &std::path::Path, tail: &str) -> Vec<String> {
-    let path = filters::sanitize_path::sanitize_path_keep_dot_dirs(tail);
-    if !tail_has_glob_metachar(&path) {
-        return vec![path];
-    }
-    let matches: Vec<String> = expand_relative_glob(module_root, &path)
-        .iter()
-        .filter_map(|found| {
-            let names = found.strip_prefix(module_root).ok()?.iter();
-            Some(
-                names
-                    .map(|name| name.to_str())
-                    .collect::<Option<Vec<_>>>()?
-                    .join("/"),
-            )
-        })
-        .collect();
-    if matches.is_empty() {
-        vec![path]
-    } else {
-        matches
     }
 }
 
@@ -190,6 +159,18 @@ mod daemon_request_line_tests {
     //! (`io.c:1621-1629`).
 
     use super::*;
+
+    /// What the hooks learn, with the paths sorted: they come in the order of
+    /// the directory.
+    fn hook_request(client_args: &[String], root: &std::path::Path, sanitize: bool) -> HookRequest {
+        let mut paths = expand_request_paths(client_args, "m", root, None);
+        paths.words[paths.first_operand..].sort();
+        HookRequest::new(
+            (&[], &RequestPaths::default()),
+            (client_args, &paths),
+            sanitize,
+        )
+    }
     use std::net::{IpAddr, Ipv4Addr};
 
     fn args(items: &[&str]) -> Vec<String> {
@@ -206,9 +187,12 @@ mod daemon_request_line_tests {
     fn a_hook_learns_the_request_and_the_paths_below_the_module() {
         let dir = tempfile::tempdir().expect("tempdir");
         for name in ["a", "b"] {
-            std::fs::create_dir(dir.path().join(name)).expect("mkdir");
+            std::fs::create_dir_all(dir.path().join(name).join("d")).expect("mkdir");
             std::fs::write(dir.path().join(name).join("x"), "").expect("file");
+            std::fs::write(dir.path().join(name).join("d/y"), "").expect("file");
         }
+        // A file is no match where the pattern goes on.
+        std::fs::write(dir.path().join("plain"), "").expect("file");
         for (operands, plain, chrooted) in [
             (&["m/a/x"][..], &["a/x"][..], &["/a/x"][..]),
             (&["m/"], &["."], &["/"]),
@@ -216,6 +200,13 @@ mod daemon_request_line_tests {
             (&["m/a/x", "m/b"], &["a/x", "b"], &["/a/x", "/b"]),
             (&["m/*/x"], &["a/x", "b/x"], &["/a/x", "/b/x"]),
             (&["m/no*"], &["no*"], &["/no*"]),
+            (&["m/*/"], &["a/", "b/"], &["/a/", "/b/"]),
+            (&["m/*/."], &["a/.", "b/."], &["/a/.", "/b/."]),
+            (&["m/*/d/"], &["a/d/", "b/d/"], &["/a/d/", "/b/d/"]),
+            (&["m/a/./d/*"], &["a/./d/y"], &["/a/./d/y"]),
+            (&["m/./*/x"], &["./a/x", "./b/x"], &["/./a/x", "/./b/x"]),
+            (&["m/a/./*"], &["a/./d", "a/./x"], &["/a/./d", "/a/./x"]),
+            (&["m/a/*"], &["a/d", "a/x"], &["/a/d", "/a/x"]),
             (&["m/a/./x"], &["a/./x"], &["/a/./x"]),
             (&["m/./a//x"], &["./a/x"], &["/./a/x"]),
             (&["m/a/../b"], &["b"], &["/b"]),
@@ -225,23 +216,63 @@ mod daemon_request_line_tests {
             let options = ["--server", "--sender", "-r", "."];
             let argv = args(&[&options, operands].concat());
             for (sanitize, paths) in [(true, plain), (false, chrooted)] {
-                let seen = HookRequest::new(&[], &argv, "m", dir.path(), sanitize);
+                let seen = hook_request(&argv, dir.path(), sanitize);
                 assert_eq!(seen.request, operands.join(" "));
                 let expected = [&["rsyncd"], &options[..], paths].concat();
                 assert_eq!(seen.arguments, expected, "{operands:?} {sanitize}");
             }
         }
-        // A backslash is part of a name here, not a separator.
+        // On Unix a backslash is part of a name, and a name is only bytes. APFS
+        // refuses a name that is not valid UTF-8.
         #[cfg(unix)]
         {
-            std::fs::write(dir.path().join("a/n\\b"), "").expect("file");
-            let argv = args(&["--server", ".", "m/a/n*"]);
-            let seen = HookRequest::new(&[], &argv, "m", dir.path(), true);
-            assert_eq!(seen.arguments[3..], ["a/n\\b"]);
+            use std::os::unix::ffi::OsStrExt;
+
+            std::fs::write(dir.path().join("a/p\\q"), "").expect("file");
+            let mut names = ["a/d", "a/p\\q", "a/x"].map(OsString::from).to_vec();
+            if !cfg!(target_vendor = "apple") {
+                let name = std::ffi::OsStr::from_bytes(b"a/\xe9");
+                std::fs::write(dir.path().join(name), "").expect("file");
+                names.push(name.to_owned());
+            }
+            let argv = args(&["--server", ".", "m/a/*"]);
+            let seen = hook_request(&argv, dir.path(), true);
+            assert_eq!(seen.arguments[3..], names);
         }
-        let seen = HookRequest::new(&[], &args(&["--server", "."]), "m", dir.path(), true);
+        let seen = hook_request(&args(&["--server", "."]), dir.path(), true);
         assert_eq!(seen.request, "(NONE)");
         assert_eq!(seen.arguments, ["rsyncd", "--server", "."]);
+    }
+
+    /// WHY: what rsync 3.5.2 tells a hook about `-T .` in a push to `m/d*/`.
+    #[test]
+    fn a_hook_learns_the_words_behind_a_value_of_dot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join("d1")).expect("mkdir");
+        let sent = ["--server", "-r", "--temp-dir", ".", "--delete", "."];
+        let argv = args(&[&sent[..], &["m/d*/"]].concat());
+        for (sanitize, path) in [(true, "d1/"), (false, "/d1/")] {
+            let seen = hook_request(&argv, dir.path(), sanitize);
+            assert_eq!(seen.request, "--delete . m/d*/");
+            let expected = [&["rsyncd"], &sent[..], &[path]].concat();
+            assert_eq!(seen.arguments, expected, "{sanitize}");
+        }
+    }
+
+    /// Below protocol 30 a client with `-s` names its paths in both lists.
+    #[test]
+    fn a_hook_learns_the_paths_of_both_lists() {
+        let early = args(&["--server", "--sender", "-sr", "(null)", ".", "m/*/x"]);
+        let last = args(&[".", "m/*/x"]);
+        let paths = RequestPaths {
+            words: ["a/x", "b/x"].map(OsString::from).to_vec(),
+            first_operand: 0,
+        };
+        let seen = HookRequest::new((&early, &paths), (&last, &paths), true);
+        assert_eq!(seen.request, "m/*/x");
+        let first = ["rsyncd", "--server", "--sender", "-sr", "(null)", "."];
+        assert_eq!(seen.arguments[..6], first);
+        assert_eq!(seen.arguments[6..], ["a/x", "b/x", ".", "a/x", "b/x"]);
     }
 
     /// The shape every `daemon-*` testsuite cell drives: options, the `.`

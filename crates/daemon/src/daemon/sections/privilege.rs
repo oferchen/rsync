@@ -681,9 +681,8 @@ mod privilege_tests {
             conn_state: ConnectionState::Authenticating,
         };
 
-        let outcome =
-            apply_privilege_restrictions_with_upstream_errors(&mut ctx, &runtime, None, &[])
-                .expect("the setup sequence must not fail at the transport layer");
+        let outcome = apply_privilege_restrictions_with_upstream_errors(&mut ctx, &runtime, None)
+            .expect("the setup sequence must not fail at the transport layer");
 
         let bytes = captured.lock().expect("reply capture lock").clone();
         (

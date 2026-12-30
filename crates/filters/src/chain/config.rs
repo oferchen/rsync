@@ -89,6 +89,9 @@ pub struct DirMergeConfig {
     /// upstream: exclude.c FILTRULE_FROM_FILE - a merge file named this one, so
     /// its name may not be shown.
     named_by_file: bool,
+    /// Set on a merge file that a non-inheriting one named: its rule is gone
+    /// in the directories below, and no rule of it applies there.
+    directory_bound: bool,
 }
 
 impl DirMergeConfig {
@@ -114,6 +117,7 @@ impl DirMergeConfig {
             scans_every_source: false,
             named_above: false,
             named_by_file: false,
+            directory_bound: false,
         }
     }
 
@@ -143,9 +147,15 @@ impl DirMergeConfig {
         self
     }
 
-    /// The name whose directories above the transfer are still to be read.
+    /// The name whose directories above the first one it is read in are still
+    /// to be read.
     pub(super) fn parent_scan(&self) -> Option<&str> {
         self.parent_scan.as_deref()
+    }
+
+    /// [`parent_scan`](Self::parent_scan), which is over with this call.
+    pub(super) fn take_parent_scan(&mut self) -> Option<String> {
+        self.parent_scan.take()
     }
 
     /// Whether [`with_scan_for_every_source`](Self::with_scan_for_every_source)
@@ -166,13 +176,6 @@ impl DirMergeConfig {
         self.named_above
     }
 
-    /// Marks a merge file that a rule out of another merge file named.
-    #[must_use]
-    pub(super) const fn with_named_by_file(mut self) -> Self {
-        self.named_by_file = true;
-        self
-    }
-
     /// The provenance of the file's contents.
     pub(super) const fn contents_source(&self) -> RuleSource<'static> {
         if self.named_by_file {
@@ -180,11 +183,6 @@ impl DirMergeConfig {
         } else {
             RuleSource::Argument
         }
-    }
-
-    /// Marks the directories above the transfer as read for good.
-    pub(super) fn finish_parent_scan(&mut self) {
-        self.parent_scan = None;
     }
 
     /// Records the source-stream position of this `dir-merge` directive.
@@ -282,6 +280,12 @@ impl DirMergeConfig {
         &self.filename
     }
 
+    /// Whether the rules of a file that is read count in the directories below
+    /// it.
+    pub(super) const fn reaches_below(&self) -> bool {
+        self.inherit && !self.directory_bound
+    }
+
     /// Returns whether rules are inherited by subdirectories.
     #[must_use]
     pub const fn inherits(&self) -> bool {
@@ -341,19 +345,62 @@ impl DirMergeConfig {
         self.no_prefixes_include
     }
 
-    /// The sides the merge rule named, `(s, r)`, which every rule it loads
-    /// and every `dir-merge` nested in it inherits (exclude.c:1447-1456,
-    /// `rflags |= template->rflags & FILTRULES_SIDES`).
-    #[must_use]
-    pub(super) const fn sides(&self) -> (bool, bool) {
-        (self.sender_only, self.receiver_only)
-    }
-
     /// Reports whether the merge rule named a side (`s` or `r`), which
     /// refuses a rule in the file that names one too (exclude.c:1447-1456).
     #[must_use]
     pub(super) const fn specifies_side(&self) -> bool {
         self.sender_only || self.receiver_only
+    }
+
+    /// The configuration of a `dir-merge` rule read from this merge file.
+    ///
+    /// The rule takes over the container's flags that upstream hands down to
+    /// every rule of a merge file, and the container's place in the rule list,
+    /// because upstream stores it inside the container's own list.
+    ///
+    /// `levels_above` says how far the file that holds the rule lies above the
+    /// first directory the new one is read in. A name with a `/` is also looked
+    /// for above that directory, and so is any name out of a file that lies
+    /// above it, from the directory of that file down.
+    ///
+    /// upstream: exclude.c:1229-1231 FILTRULES_FROM_CONTAINER
+    /// upstream: exclude.c:1261-1263 parse_rule_tok()
+    /// upstream: exclude.c:1447-1456 parse_rule_tok() - FILTRULES_SIDES
+    /// upstream: exclude.c:1573-1582, :696-750 parse_merge_name() - under
+    /// `parent_dirscan` the name is made absolute
+    pub(super) fn nested(&self, rule: &FilterRule, levels_above: usize) -> Self {
+        let sender_only = rule.applies_to_sender() && !rule.applies_to_receiver();
+        let receiver_only = rule.applies_to_receiver() && !rule.applies_to_sender();
+        let (no_prefixes, include) = rule.no_prefixes();
+        // The merge-file layer reads lines as `str`, so a file name that is
+        // not UTF-8 is rendered through it here.
+        let mut name = String::from_utf8_lossy(rule.pattern()).into_owned();
+        if !name.starts_with('/') {
+            name.insert_str(0, &"../".repeat(levels_above));
+        }
+        let mut nested = Self::from_rule_name(&name)
+            .with_directive_order(self.directive_order)
+            .with_cvs_mode(rule.is_cvs_mode())
+            .with_inherit(!rule.is_no_inherit())
+            .with_sender_only(self.sender_only || sender_only)
+            .with_receiver_only(self.receiver_only || receiver_only)
+            .with_perishable(self.perishable || rule.is_perishable())
+            .with_no_prefixes(no_prefixes, include)
+            .with_word_split(rule.is_word_split())
+            .with_anchor_root(self.anchor_root || rule.is_abs_path());
+        nested.directory_bound = !self.reaches_below();
+        nested.named_by_file = true;
+        nested
+    }
+
+    /// Reports whether only the directory that registered this merge file
+    /// reads it.
+    ///
+    /// upstream: exclude.c:901-902 push_local_filters() - `FILTRULE_NO_INHERIT`
+    /// empties the container's list below its directory, and the nested rule
+    /// goes with it.
+    pub(super) const fn is_directory_bound(&self) -> bool {
+        self.directory_bound
     }
 
     /// Applies configured modifiers to a parsed rule.

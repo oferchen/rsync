@@ -1169,8 +1169,10 @@ impl GeneratorContext {
     ///
     /// A daemon resolves the base through the confined walk first, so a module
     /// symlink that leads out of the module is refused with `ELOOP` and nothing
-    /// about its target is reported. Any other sender enters it as it stands;
-    /// under `--confine-root` each entry is then judged and refused.
+    /// about its target is reported. A base that the module's rules hide fails
+    /// like a missing one, before it is looked at. Any other sender enters it
+    /// as it stands; under `--confine-root` each entry is then judged and
+    /// refused.
     ///
     /// # Upstream Reference
     ///
@@ -1182,6 +1184,11 @@ impl GeneratorContext {
     ///
     /// The error `chdir` would report for the base.
     pub(in crate::generator) fn enter_files_from_base(&mut self, base: &Path) -> io::Result<()> {
+        if self.module_hides_dir(base) {
+            // ENOENT is 2 on every Unix this builds for, and raw 2 is
+            // ERROR_FILE_NOT_FOUND on Windows.
+            return Err(io::Error::from_raw_os_error(2));
+        }
         #[cfg(unix)]
         if self.config.connection.served_module_root().is_some() && self.confine_root().is_some() {
             fast_io::enter_confined_dir(base)?;

@@ -72,6 +72,16 @@ pub fn collapse_dot_dot_dirs(path: &Path) -> PathBuf {
 /// `curr_dir`, which upstream points at the same place.
 #[must_use]
 pub fn per_dir_merge_report_name(path: &Path) -> PathBuf {
+    curr_dir_text(path)
+}
+
+/// The text upstream's `curr_dir` holds after `change_dir(path)`.
+///
+/// Only the starting directory comes from getcwd() (util1.c:1441-1447). An
+/// absolute `path` replaces it and a relative one is appended, both as text
+/// (util1.c:1520-1530), then `.`, `..` and doubled slashes are collapsed
+/// (util1.c:1604). No symlink in `path` is resolved.
+pub(crate) fn curr_dir_text(path: &Path) -> PathBuf {
     fast_io::absolute_path(path)
         .map_or_else(|_| path.to_path_buf(), |abs| collapse_dot_dot_dirs(&abs))
 }

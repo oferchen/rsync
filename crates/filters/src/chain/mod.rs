@@ -21,6 +21,7 @@
 //! - `config` - [`DirMergeConfig`] for per-directory merge file behaviour
 //! - `scope` - [`DirFilterGuard`] and internal per-directory scope handling
 //! - `error` - [`FilterChainError`] for I/O and parse failures
+//! - `hidden_dirs` - answers of a daemon module's rules for a name's directories
 //!
 //! # Upstream References
 //!
@@ -30,6 +31,7 @@
 
 mod config;
 mod error;
+mod hidden_dirs;
 mod scope;
 
 #[cfg(test)]
@@ -41,14 +43,16 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use crate::clean_fname::curr_dir_text;
 use crate::merge::parent_scan::{ParentDir, anchor_at_parent, parent_scan_dirs};
 use crate::merge::parse::{parse_rules_in, parse_rules_no_prefixes, parse_rules_word_split};
-use crate::{CvsSession, FilterAction, FilterRule, FilterSet, RuleSource};
+use crate::{CvsSession, FilterAction, FilterRule, FilterSet};
 
 pub use config::DirMergeConfig;
 pub use error::FilterChainError;
 pub use scope::DirFilterGuard;
 
+use hidden_dirs::{HiddenDirs, module_name, name_parts};
 use scope::{ClearedScope, DirScope, scope_has_deletion_match, scope_has_transfer_match};
 
 /// Per-directory scoped filter chain with push/pop semantics.
@@ -126,6 +130,8 @@ pub struct FilterChain {
     /// `/sub/secret` matches whichever module subdirectory the transfer is
     /// rooted at. When `None`, paths are taken relative to the transfer root.
     daemon_gate_root: Option<PathBuf>,
+    /// Answers of `daemon_gate` for the directory chain asked about last.
+    hidden_dirs: HiddenDirs,
     /// The session's CVS ignore list, which every `C` rule read out of a
     /// per-directory merge file stands for (exclude.c:1489-1496).
     cvs: CvsSession,
@@ -170,6 +176,7 @@ impl FilterChain {
             transfer_root: None,
             daemon_gate: None,
             daemon_gate_root: None,
+            hidden_dirs: HiddenDirs::default(),
             cvs: CvsSession::default(),
             abs_root: None,
             module_root: None,
@@ -273,13 +280,17 @@ impl FilterChain {
         self.refresh_abs_root();
     }
 
-    /// Re-derives [`Self::abs_root`] from the transfer and module roots, each
-    /// resolved as upstream's getcwd()-filled `curr_dir` is (util1.c).
+    /// Re-derives [`Self::abs_root`] from the transfer and module roots.
+    ///
+    /// Both are taken as text, as upstream's `curr_dir` and module directory
+    /// are (util1.c:1520-1530, clientserver.c:956-958). So through a symlink
+    /// `alias -> d` a rule `/alias/x` applies and `/d/x` does not. The module
+    /// prefix is cut from that text (exclude.c:1022-1027).
     fn refresh_abs_root(&mut self) {
-        let Some(dir) = self.transfer_root.as_deref().and_then(resolve_dir) else {
+        let Some(dir) = self.transfer_root.as_deref().map(curr_dir_text) else {
             return;
         };
-        let module = self.module_root.as_deref().and_then(resolve_dir);
+        let module = self.module_root.as_deref().map(curr_dir_text);
         self.set_abs_root(crate::abs_rule_root(&dir, module.as_deref()));
     }
 
@@ -298,6 +309,7 @@ impl FilterChain {
     /// file's basename to the containing list BEFORE the file is read.
     pub fn set_daemon_filter_gate(&mut self, gate: FilterSet) {
         self.daemon_gate = Some(gate);
+        self.hidden_dirs = HiddenDirs::default();
     }
 
     /// Records the daemon module's absolute root so the gate installed by
@@ -308,6 +320,7 @@ impl FilterChain {
     /// module directory before `check_filter(&daemon_filter_list, ...)`.
     pub fn set_daemon_gate_root(&mut self, root: impl Into<PathBuf>) {
         self.daemon_gate_root = Some(root.into());
+        self.hidden_dirs = HiddenDirs::default();
     }
 
     /// Returns `true` when the daemon module's rules hide the transfer operand
@@ -318,29 +331,46 @@ impl FilterChain {
     /// the operand's directory, and rule_matches() prepends that directory
     /// minus the module prefix to an absolute-path rule (exclude.c:1022-1027).
     /// Under `--relative` each parent directory is checked too, and a hidden
-    /// one hides the operand.
+    /// one hides the operand. A relative `path` is module-relative with or
+    /// without a leading `./`; an absolute one outside the module has no name
+    /// in it, so no rule hides it.
     ///
     /// upstream: flist.c:3030-3032 - `is_excluded(fbuf, .., SERVER_FILTERS)`,
     /// which consults only `daemon_filter_list` (exclude.c:1111-1115), and
     /// `relative_paths && path_is_daemon_excluded(fbuf, 1)` (flist.c:575-595).
     #[must_use]
-    pub fn daemon_hides_operand(&self, path: &Path, is_dir: bool, relative: bool) -> bool {
+    pub fn daemon_hides_operand(&mut self, path: &Path, is_dir: bool, relative: bool) -> bool {
+        (relative && path.parent().is_some_and(|dir| self.daemon_hides_dir(dir)))
+            || self.daemon_hides_name(path, is_dir)
+    }
+
+    /// Returns `true` when the daemon module's rules hide `dir` or a directory
+    /// above it, each judged as a directory by its module-relative name.
+    ///
+    /// `dir` is named as in [`daemon_hides_operand`](Self::daemon_hides_operand).
+    ///
+    /// upstream: flist.c:575-599 - `path_is_daemon_excluded(path, 0)`
+    #[must_use]
+    pub fn daemon_hides_dir(&mut self, dir: &Path) -> bool {
+        match (&self.daemon_gate, &self.daemon_gate_root) {
+            (Some(gate), Some(root)) => self.hidden_dirs.hides(gate, root, dir),
+            _ => false,
+        }
+    }
+
+    /// The check of the operand's own name in
+    /// [`daemon_hides_operand`](Self::daemon_hides_operand).
+    fn daemon_hides_name(&self, path: &Path, is_dir: bool) -> bool {
         let (Some(gate), Some(root)) = (&self.daemon_gate, &self.daemon_gate_root) else {
             return false;
         };
-        let Ok(name) = path.strip_prefix(root) else {
+        let Some(name) = module_name(root, path) else {
             return false;
         };
-        if name.as_os_str().is_empty() {
-            return false;
+        if is_plain_name(&name) {
+            return !gate.allows_name(&name, is_dir);
         }
-        !gate.allows_name(name, is_dir)
-            || (relative
-                && name
-                    .ancestors()
-                    .skip(1)
-                    .take_while(|dir| !dir.as_os_str().is_empty())
-                    .any(|dir| !gate.allows_name(dir, true)))
+        !gate.allows_name(&name_parts(&name).collect::<PathBuf>(), is_dir)
     }
 
     /// Returns `true` when the daemon gate hides the merge file `filename`
@@ -550,7 +580,37 @@ impl FilterChain {
             self.scan_parents(directory)?;
         }
         self.current_depth += 1;
-        let depth = self.current_depth;
+        let mut guard = DirFilterGuard {
+            depth: self.current_depth,
+            pushed_count: 0,
+            config_count: self.merge_configs.len(),
+        };
+        match self.push_merge_scopes(directory, guard.depth) {
+            Ok(pushed_count) => {
+                guard.pushed_count = pushed_count;
+                Ok(guard)
+            }
+            Err(e) => {
+                self.pop_directory(&guard);
+                Err(e)
+            }
+        }
+    }
+
+    /// Reads every registered merge file of `directory` and pushes its rules
+    /// at `depth`. Returns the number of scopes pushed.
+    ///
+    /// A `dir-merge` rule read from one of the files is registered while the
+    /// loop runs, so its own file is read in this directory too, at any level
+    /// of nesting.
+    ///
+    /// upstream: exclude.c:886-888 push_local_filters() - "parse_filter_file()
+    /// might increase mergelist_cnt, so keep this loop separate"
+    fn push_merge_scopes(
+        &mut self,
+        directory: &Path,
+        depth: usize,
+    ) -> Result<usize, FilterChainError> {
         let mut pushed_count = 0;
 
         // upstream: exclude.c:297-306 - leading-`/` rules in a per-dir merge
@@ -559,7 +619,20 @@ impl FilterChain {
         // in this directory.
         let rel_dir_prefix = self.merge_rel_dir(directory);
 
-        for config_index in 0..self.merge_configs.len() {
+        let registered_above = self.merge_configs.len();
+        let mut next_config = 0;
+        while next_config < self.merge_configs.len() {
+            let config_index = next_config;
+            next_config += 1;
+            if config_index >= registered_above {
+                if let Some(name) = self.merge_configs[config_index].take_parent_scan() {
+                    let known = self.scopes.len();
+                    self.load_files_above(config_index, &name, directory, depth)?;
+                    pushed_count += self.scopes.len() - known;
+                }
+            } else if self.merge_configs[config_index].is_directory_bound() {
+                continue;
+            }
             let config = &self.merge_configs[config_index];
             let merge_path = directory.join(config.filename());
 
@@ -576,8 +649,6 @@ impl FilterChain {
                 Ok(Some(content)) => content,
                 Ok(None) => continue,
                 Err(e) => {
-                    self.pop_scopes_at_depth(depth);
-                    self.current_depth -= 1;
                     return Err(FilterChainError::Io {
                         path: merge_path,
                         source: e,
@@ -585,24 +656,11 @@ impl FilterChain {
                 }
             };
 
-            let rules = match self.parse_merge_rules(config, &content, &merge_path) {
-                Ok(rules) => rules,
-                Err(e) => {
-                    self.pop_scopes_at_depth(depth);
-                    self.current_depth -= 1;
-                    return Err(e);
-                }
-            };
+            let rules = self.parse_merge_rules(config, &content, &merge_path)?;
 
-            // upstream: exclude.c:1573-1582 - a `:` (FILTRULE_PERDIR_MERGE)
-            // directive inside a merge file registers a new per-directory
-            // merge that takes effect for the current directory and below.
-            // `:C` is the common case: register `.cvsignore` as a CVS-style
-            // ignore list (no_inherit, word_split). Standard FilterSet
-            // compilation drops DirMerge rules, so handle them here by
-            // loading the named file from the current directory and folding
-            // its tokens into this scope.
-            let (rules, mut dir_merge_descriptors) = split_dir_merge_rules(rules);
+            // Standard FilterSet compilation drops DirMerge rules, so take them
+            // out and register them below.
+            let (rules, nested_merges) = split_dir_merge_rules(rules);
 
             // upstream: exclude.c:1542-1551 parse_filter_str() - a `!`
             // (FILTRULE_CLEAR_LIST) in a per-directory merge file runs
@@ -618,25 +676,17 @@ impl FilterChain {
                     .iter()
                     .any(|r| matches!(r.action(), FilterAction::Clear));
 
-            if rules.is_empty() && dir_merge_descriptors.is_empty() {
+            if rules.is_empty() && nested_merges.is_empty() {
                 continue;
             }
 
             let config = &self.merge_configs[config_index];
             let delete_excluded = self.delete_excluded;
 
-            // upstream: exclude.c:1447-1456 - a `dir-merge` directive parsed from
-            // inside a side-restricted per-directory merge (e.g. `:s .filt`)
-            // inherits the container's FILTRULES_SIDES, so the rules it later
-            // loads (and every descendant reload of the registered config) become
-            // side-restricted too. Without this, a nested `dir-merge .filt2`
-            // declared inside a `:s` merge stays two-sided and its `- *.deep`
-            // wrongly protects flist-absent files from receiver-side deletion.
-            let (sender, receiver) = config.sides();
-            for descriptor in &mut dir_merge_descriptors {
-                descriptor.sender_only |= sender;
-                descriptor.receiver_only |= receiver;
-            }
+            let nested_configs: Vec<DirMergeConfig> = nested_merges
+                .iter()
+                .map(|rule| config.nested(rule, 0))
+                .collect();
 
             // upstream: exclude.c:297-306 add_rule - FILTRULE_ABS_PATH keeps a
             // leading `/` anchored to the transfer root, so a dir-merge declared
@@ -655,17 +705,11 @@ impl FilterChain {
 
             // Capture before the mutable-borrow clear below drops the `config`
             // reference into `self.merge_configs`.
-            let config_inherits = config.inherits();
+            let config_inherits = config.reaches_below();
             let config_directive_order = config.directive_order();
 
-            let filter_set = match FilterSet::from_rules(modified_rules) {
-                Ok(set) => set,
-                Err(e) => {
-                    self.pop_scopes_at_depth(depth);
-                    self.current_depth -= 1;
-                    return Err(FilterChainError::Filter(e));
-                }
-            };
+            let filter_set =
+                FilterSet::from_rules(modified_rules).map_err(FilterChainError::Filter)?;
 
             // upstream: exclude.c:1542-1551 - drop the inherited ancestor rules
             // of THIS mergelist (same `config_index`) before the current
@@ -691,201 +735,27 @@ impl FilterChain {
                 pushed_count += 1;
             }
 
-            // upstream: exclude.c:1573-1582 - for each `:`/`:C` directive
-            // encountered in the merge file body, attempt to load the named
-            // file from the current directory now. The dir-merge rule itself
-            // carries the modifier flags (cvs_mode, no_inherit) that decide
-            // how to parse the file and whether descendant scopes inherit.
-            for descriptor in dir_merge_descriptors {
-                // upstream: exclude.c:391 - a `dir-merge` directive parsed from
-                // inside a merge file is appended to the global
-                // `mergelist_parents`, so `push_local_filters()` re-reads it in
-                // every descendant directory. An inheriting dir-merge must
-                // therefore become a persistent per-directory config, not just
-                // a one-shot read of the current directory. Non-inheriting
-                // (`:C`, no-inherit) variants stay one-shot to avoid leaking
-                // into sibling subtrees. Dedupe by filename like upstream's
-                // "already mentioned" guard (exclude.c:359-376).
-                if !descriptor.no_inherit
-                    && !self
-                        .merge_configs
-                        .iter()
-                        .any(|c| c.filename() == descriptor.filename)
-                {
-                    self.merge_configs.push(
-                        DirMergeConfig::new(descriptor.filename.clone())
-                            .with_cvs_mode(descriptor.cvs_mode)
-                            .with_inherit(true)
-                            .with_sender_only(descriptor.sender_only)
-                            .with_receiver_only(descriptor.receiver_only)
-                            // upstream: exclude.c - FILTRULE_NO_PREFIXES / ABS_PATH
-                            // from the `:`-rule template propagate to the
-                            // registered per-directory config.
-                            .with_no_prefixes(
-                                descriptor.no_prefixes,
-                                descriptor.no_prefixes_include,
-                            )
-                            .with_word_split(descriptor.word_split)
-                            .with_anchor_root(descriptor.abs_path)
-                            .with_named_by_file(),
-                    );
-                }
-                pushed_count += self.load_inline_dir_merge(directory, depth, &descriptor)?;
+            for nested in nested_configs {
+                self.register_nested(nested);
             }
         }
 
-        Ok(DirFilterGuard {
-            depth,
-            pushed_count,
-        })
+        Ok(pushed_count)
     }
 
-    /// Loads a `:C` style per-directory merge declared inside another merge
-    /// file. Returns the number of scopes successfully pushed.
-    ///
-    /// Reads `directory/<filename>` if present and folds its rules into a
-    /// new scope at `depth`. CVS-mode and no-prefix entries are read as
-    /// literal patterns; other dir-merge variants reuse the standard rule
-    /// parser. The scope inherits to descendant directories
-    /// only when the source rule does not carry the no-inherit modifier.
-    ///
-    /// upstream: exclude.c:1573-1582 - a `:` directive inside a merge file
-    /// expands to a fresh per-directory merge for the current scope.
-    fn load_inline_dir_merge(
-        &mut self,
-        directory: &Path,
-        depth: usize,
-        descriptor: &InlineDirMerge,
-    ) -> Result<usize, FilterChainError> {
-        let merge_path = directory.join(&descriptor.filename);
-        // upstream: exclude.c:1654-1680 - the daemon-list gate guards EVERY
-        // parse_filter_file() open, so a dir-merge declared inside another
-        // merge file is refused the same way a top-level one is.
-        if self.daemon_gate_hides(
-            directory,
-            self.merge_rel_dir(directory).as_deref(),
-            &descriptor.filename,
-        ) {
-            return Ok(0);
-        }
-        let source = RuleSource::FileReadEarlier;
-        let content = match crate::read_per_dir_merge_file(&merge_path, source) {
-            Ok(Some(content)) => content,
-            Ok(None) => return Ok(0),
-            Err(e) => {
-                self.pop_scopes_at_depth(depth);
-                self.current_depth -= 1;
-                return Err(FilterChainError::Io {
-                    path: merge_path,
-                    source: e,
-                });
-            }
-        };
-
-        // upstream: exclude.c:1273-1275 - a dir-merge template carrying
-        // FILTRULE_NO_PREFIXES (`-`/`+`) skips the short-prefix dispatch and
-        // consumes each line as a literal exclude (or include for `+`).
-        let report_name = crate::per_dir_merge_report_name(&merge_path);
-        let rules = if descriptor.no_prefixes || descriptor.cvs_mode {
-            parse_rules_no_prefixes(
-                &content,
-                &report_name,
-                descriptor.no_prefixes_include,
-                descriptor.cvs_mode,
-                descriptor.word_split || descriptor.cvs_mode,
-            )
-        } else if descriptor.word_split {
-            match parse_rules_word_split(
-                &content,
-                &report_name,
-                descriptor.specifies_side(),
-                &self.cvs,
-            ) {
-                Ok(rules) => rules,
-                Err(e) => {
-                    self.pop_scopes_at_depth(depth);
-                    self.current_depth -= 1;
-                    return Err(FilterChainError::from_rules(merge_path, e));
-                }
-            }
-        } else {
-            match parse_rules_in(
-                &content,
-                &report_name,
-                descriptor.specifies_side(),
-                &self.cvs,
-            ) {
-                Ok(rules) => rules,
-                Err(e) => {
-                    self.pop_scopes_at_depth(depth);
-                    self.current_depth -= 1;
-                    return Err(FilterChainError::from_rules(merge_path, e));
-                }
-            }
-        };
-
-        if rules.is_empty() {
-            return Ok(0);
-        }
-
-        let delete_excluded = self.delete_excluded;
-        let rules: Vec<FilterRule> = rules
-            .into_iter()
-            .map(|rule| apply_dir_merge_inherited_side(rule, descriptor))
-            .map(|rule| apply_merge_implicit_sender_side(rule, delete_excluded))
-            .collect();
-
-        let filter_set = match FilterSet::from_rules(rules) {
-            Ok(set) => set,
-            Err(e) => {
-                self.pop_scopes_at_depth(depth);
-                self.current_depth -= 1;
-                return Err(FilterChainError::Filter(e));
-            }
-        };
-
-        if filter_set.is_empty() {
-            return Ok(0);
-        }
-
-        // An inheriting `:` dir-merge is also registered as a persistent config
-        // (see enter_directory), so descendant loads run through the main loop
-        // under that config's index. Tag this one-shot scope with the same
-        // index so a descendant `!` clears it as one mergelist; unregistered
-        // (no-inherit) variants have no cross-directory identity.
-        let config_index = self
-            .merge_configs
-            .iter()
-            .position(|c| c.filename() == descriptor.filename);
-        let directive_order =
-            config_index.map_or(0, |index| self.merge_configs[index].directive_order());
-
-        // upstream: exclude.c:1402-1409 - `:C` implies FILTRULE_NO_INHERIT,
-        // so the loaded rules apply only to the directory containing the
-        // outer merge file, not to descendants. Other dir-merge variants
-        // preserve their explicit no-inherit setting.
-        self.scopes.push(DirScope {
-            depth,
-            filter_set: filter_set.with_abs_root(self.abs_root.as_ref()),
-            inherits: !descriptor.no_inherit,
-            config_index,
-            directive_order,
-        });
-        Ok(1)
-    }
-
-    /// Leaves a directory, removing all scopes pushed at the given depth.
+    /// Leaves a directory, removing all scopes pushed at the given depth and
+    /// every merge file that a filter file of this directory registered.
     ///
     /// This is called when leaving a directory to restore filter state.
     ///
     /// # Upstream Reference
     ///
     /// Mirrors `exclude.c:pop_local_filters()` which restores the filter list
-    /// state from before entering the directory.
+    /// state from before entering the directory. Freeing a `dir-merge` rule
+    /// with its list unregisters it (`teardown_mergelist()`), so it never
+    /// reaches a neighbouring directory.
     pub fn leave_directory(&mut self, guard: DirFilterGuard) {
-        self.pop_scopes_at_depth(guard.depth);
-        self.restore_cleared_scopes(guard.depth);
-        self.current_depth = self.current_depth.saturating_sub(1);
+        self.pop_directory(&guard);
         // upstream: exclude.c:926-966 pop_local_filters() - the state saved
         // before the first directory holds no rules of the directories above.
         // The merge files those rules name go with them: read below the next
@@ -895,6 +765,16 @@ impl FilterChain {
             // No scope is left that refers to one of the others by its index.
             self.merge_configs.retain(|config| !config.is_named_above());
         }
+    }
+
+    /// Removes what the merge files of the directory of `guard` added. The rules
+    /// read above the transfer stay, also when one of those files is bad.
+    fn pop_directory(&mut self, guard: &DirFilterGuard) {
+        // A `!` may have cleared rules that this directory itself brought in.
+        self.restore_cleared_scopes(guard.depth);
+        self.pop_scopes_at_depth(guard.depth);
+        self.merge_configs.truncate(guard.config_count);
+        self.current_depth = self.current_depth.saturating_sub(1);
     }
 
     /// Reads the merge files above `first_dir` now and keeps their rules for
@@ -951,19 +831,28 @@ impl FilterChain {
         };
         for index in 0..self.merge_configs.len() {
             let config = &mut self.merge_configs[index];
-            let Some(name) = config.parent_scan().map(str::to_owned) else {
+            let repeats = config.scans_every_source() && !self.keeps_parent_rules;
+            let name = if repeats {
+                config.parent_scan().map(str::to_owned)
+            } else {
+                config.take_parent_scan()
+            };
+            let Some(name) = name else {
                 continue;
             };
-            let repeats = config.scans_every_source() && !self.keeps_parent_rules;
-            if !repeats {
-                config.finish_parent_scan();
-            } else if known {
+            if repeats && known {
                 continue;
             }
             let first_new = self.scopes.len();
             let first_nested = self.merge_configs.len();
-            for dir in parent_scan_dirs(&name, first_dir, self.module_root.as_deref()) {
-                self.load_parent_merge_file(index, &dir)?;
+            self.load_files_above(index, &name, first_dir, 0)?;
+            // The files that those name are looked for above the transfer too.
+            let mut next = first_nested;
+            while next < self.merge_configs.len() {
+                if let Some(name) = self.merge_configs[next].take_parent_scan() {
+                    self.load_files_above(next, &name, first_dir, 0)?;
+                }
+                next += 1;
             }
             if repeats {
                 let scopes = self.scopes.get(first_new..).unwrap_or_default();
@@ -981,12 +870,33 @@ impl FilterChain {
         Ok(())
     }
 
+    /// Reads the files of merge config `config_index` in the directories above
+    /// `first_dir`, the first one it is read in, from the one that `name`, the
+    /// rule's name as written, gives. Their rules leave the chain with the
+    /// directory at `depth`.
+    ///
+    /// upstream: exclude.c:904-908 push_local_filters(), for every rule, also
+    /// one that a merge file named
+    fn load_files_above(
+        &mut self,
+        config_index: usize,
+        name: &str,
+        first_dir: &Path,
+        depth: usize,
+    ) -> Result<(), FilterChainError> {
+        for dir in parent_scan_dirs(name, first_dir, self.module_root.as_deref()) {
+            self.load_parent_merge_file(config_index, &dir, depth)?;
+        }
+        Ok(())
+    }
+
     /// Reads the file of merge config `config_index` in the directory `dir`
-    /// above the transfer.
+    /// above the first one it is read in.
     fn load_parent_merge_file(
         &mut self,
         config_index: usize,
         dir: &ParentDir,
+        depth: usize,
     ) -> Result<(), FilterChainError> {
         let config = &self.merge_configs[config_index];
         // upstream: exclude.c:1654-1680 - as for every other merge file.
@@ -1019,13 +929,16 @@ impl FilterChain {
             .collect();
         let filter_set = FilterSet::from_rules(rules).map_err(FilterChainError::Filter)?;
         let scope = DirScope {
-            depth: 0,
+            depth,
             filter_set: filter_set.with_abs_root(self.abs_root.as_ref()),
-            inherits: true,
+            inherits: config.reaches_below(),
             config_index: Some(config_index),
             directive_order: config.directive_order(),
         };
-        let (sender, receiver) = config.sides();
+        let nested: Vec<DirMergeConfig> = nested
+            .iter()
+            .map(|rule| config.nested(rule, dir.levels).with_named_above())
+            .collect();
 
         // upstream: exclude.c:1542-1551 - `!` drops what this list holds.
         if clears {
@@ -1035,26 +948,24 @@ impl FilterChain {
         if !scope.filter_set.is_empty() {
             self.scopes.push(scope);
         }
-        // upstream: exclude.c:1573-1582 - a `:` rule in the file is read from
-        // the transfer's first directory on.
-        for rule in nested {
-            let filename = crate::merge_file_basename(&rule.filename);
-            if self.merge_configs.iter().all(|c| c.filename() != filename) {
-                self.merge_configs.push(
-                    DirMergeConfig::new(filename)
-                        .with_cvs_mode(rule.cvs_mode)
-                        .with_inherit(!rule.no_inherit)
-                        .with_sender_only(rule.sender_only || sender)
-                        .with_receiver_only(rule.receiver_only || receiver)
-                        .with_no_prefixes(rule.no_prefixes, rule.no_prefixes_include)
-                        .with_word_split(rule.word_split)
-                        .with_anchor_root(rule.abs_path)
-                        .with_named_above()
-                        .with_named_by_file(),
-                );
-            }
+        for config in nested {
+            self.register_nested(config);
         }
         Ok(())
+    }
+
+    /// Registers a merge file that another one named, unless one of that name
+    /// is registered already.
+    ///
+    /// upstream: exclude.c:357-376 add_rule()
+    fn register_nested(&mut self, config: DirMergeConfig) {
+        if self
+            .merge_configs
+            .iter()
+            .all(|known| known.filename() != config.filename())
+        {
+            self.merge_configs.push(config);
+        }
     }
 
     /// Parses `content`, read from the merge file `path` of `config`.
@@ -1256,6 +1167,7 @@ impl FilterChain {
         DirFilterGuard {
             depth,
             pushed_count: usize::from(!is_empty),
+            config_count: self.merge_configs.len(),
         }
     }
 }
@@ -1283,73 +1195,12 @@ fn apply_merge_implicit_sender_side(rule: FilterRule, delete_excluded: bool) -> 
     rule.with_receiver(false)
 }
 
-/// Applies a nested dir-merge's inherited side modifier to a loaded rule.
-///
-/// When a `dir-merge` directive is side-restricted (its own `s`/`r` modifier,
-/// or inherited from a side-restricted container per-directory merge), the
-/// rules it loads default to that side unless they carry their own. Only
-/// two-sided include/exclude rules are adjusted, matching upstream's
-/// `FILTRULES_SIDES` inheritance (exclude.c:1447-1456); a rule that already
-/// specifies a side keeps it.
-fn apply_dir_merge_inherited_side(rule: FilterRule, descriptor: &InlineDirMerge) -> FilterRule {
-    if !descriptor.sender_only && !descriptor.receiver_only {
-        return rule;
-    }
-    if !matches!(rule.action(), FilterAction::Include | FilterAction::Exclude) {
-        return rule;
-    }
-    if rule.specifies_side() {
-        return rule;
-    }
-    rule.with_sides(descriptor.sender_only, descriptor.receiver_only)
-}
-
-/// Description of a dir-merge directive parsed from another merge file.
-///
-/// Captures the pieces of the source [`FilterRule`] that drive how the
-/// referenced file should be loaded: the filename (e.g. `.cvsignore`),
-/// whether to treat its contents as a CVS-style ignore list, and whether
-/// the loaded rules should propagate to descendant directories.
-#[derive(Clone, Debug)]
-struct InlineDirMerge {
-    filename: String,
-    cvs_mode: bool,
-    no_inherit: bool,
-    /// Restricts the rules loaded from this merge to the sender side.
-    ///
-    /// Set from the source `dir-merge` rule's own `s` modifier, then OR-ed
-    /// with the side of the containing per-directory merge so a `dir-merge`
-    /// nested inside a `:s` merge inherits sender-side. upstream:
-    /// `exclude.c:1447-1456` inherits `FILTRULES_SIDES` from the template.
-    sender_only: bool,
-    /// Receiver-side counterpart of [`Self::sender_only`] (`r` modifier).
-    receiver_only: bool,
-    /// `-`/`+` modifier (FILTRULE_NO_PREFIXES): each merged line is a literal
-    /// pattern rather than a prefixed rule.
-    no_prefixes: bool,
-    /// Pairs with [`Self::no_prefixes`]: `true` selects the `+` (include)
-    /// variant, `false` the `-` (exclude) variant.
-    no_prefixes_include: bool,
-    /// `/` modifier (FILTRULE_ABS_PATH): anchor merged rules to the transfer
-    /// root rather than the merge file's own directory.
-    abs_path: bool,
-    /// `w` modifier (FILTRULE_WORD_SPLIT): tokenise the merge file on any
-    /// whitespace instead of one rule per line.
-    word_split: bool,
-}
-
-impl InlineDirMerge {
-    /// See [`DirMergeConfig::specifies_side`].
-    const fn specifies_side(&self) -> bool {
-        self.sender_only || self.receiver_only
-    }
-}
-
-/// `dir` as the kernel resolves it, or made absolute when it does not exist.
-fn resolve_dir(dir: &Path) -> Option<PathBuf> {
-    std::fs::canonicalize(dir)
-        .or_else(|_| std::path::absolute(dir))
-        .ok()
+/// Whether `name` has no empty and no `.` part, so that it reads as typed.
+fn is_plain_name(name: &Path) -> bool {
+    name.as_os_str()
+        .as_encoded_bytes()
+        .split(|&byte| std::path::is_separator(char::from(byte)))
+        .all(|part| !part.is_empty() && part != b".")
 }
 
 /// Joins a relative path's normal components with `/`, ignoring any leading
@@ -1374,10 +1225,13 @@ fn path_to_forward_slash(path: &Path) -> String {
 /// file's directory rather than the module root. oc-rsync expresses root
 /// anchoring as a leading `/` in the pattern, so `/file1` from merge directory
 /// `foo` becomes `/foo/file1`. Rules without a leading `/` (and the root merge
-/// file, where `rel_dir` is `None`) are returned unchanged.
+/// file, where `rel_dir` is `None`) are returned unchanged, and so is a rule
+/// with the `/` modifier (`-/ /abs/path`): upstream skips the prefix when
+/// `FILTRULE_ABS_PATH` is already set.
 fn reanchor_merge_rule(mut rule: FilterRule, rel_dir: Option<&str>) -> FilterRule {
     if let Some(dir) = rel_dir
         && rule.pattern.first() == Some(&b'/')
+        && !rule.is_abs_path()
     {
         // `/{dir}{pattern}`: the pattern's own leading `/` supplies the
         // separator between `dir` and the rest.
@@ -1390,41 +1244,27 @@ fn reanchor_merge_rule(mut rule: FilterRule, rel_dir: Option<&str>) -> FilterRul
     rule
 }
 
-/// Splits parsed rules into ordinary entries plus dir-merge descriptors.
+/// Splits parsed rules into ordinary rules and `dir-merge` rules.
 ///
-/// Standard [`FilterSet`] compilation discards [`FilterAction::DirMerge`]
-/// rules because they neither match paths nor encode a single decision.
-/// Pull them out here so the caller can load each referenced file inline,
-/// mirroring upstream's `:` directive that registers a fresh per-directory
-/// merge from inside another merge file.
+/// [`FilterSet`] compilation discards [`FilterAction::DirMerge`] rules because
+/// they neither match paths nor encode a decision; the caller registers them.
 ///
 /// upstream: exclude.c:1573-1582 - `FILTRULE_PERDIR_MERGE` inside
 /// `parse_filter_str()` adds a new per-dir rule rather than expanding the
-/// file at parse time.
-fn split_dir_merge_rules(rules: Vec<FilterRule>) -> (Vec<FilterRule>, Vec<InlineDirMerge>) {
-    let mut keep = Vec::with_capacity(rules.len());
-    let mut dir_merges = Vec::new();
+/// file at parse time. A later `!` frees it with the other rules of the list
+/// (exclude.c:1542-1551, :213-237), so that file is never read.
+fn split_dir_merge_rules(rules: Vec<FilterRule>) -> (Vec<FilterRule>, Vec<FilterRule>) {
+    let mut ordinary = Vec::with_capacity(rules.len());
+    let mut nested = Vec::new();
     for rule in rules {
-        if matches!(rule.action(), FilterAction::DirMerge) {
-            let (no_prefixes, no_prefixes_include) = rule.no_prefixes();
-            dir_merges.push(InlineDirMerge {
-                // The merge-file layer is still text-based (its parser reads
-                // lines as `str`), so the filename is rendered through UTF-8
-                // here; a non-UTF-8 dir-merge FILENAME remains a known seam of
-                // that layer, not of the byte-pattern model.
-                filename: String::from_utf8_lossy(rule.pattern()).into_owned(),
-                cvs_mode: rule.is_cvs_mode(),
-                no_inherit: rule.is_no_inherit(),
-                sender_only: rule.applies_to_sender() && !rule.applies_to_receiver(),
-                receiver_only: rule.applies_to_receiver() && !rule.applies_to_sender(),
-                no_prefixes,
-                no_prefixes_include,
-                abs_path: rule.is_abs_path(),
-                word_split: rule.is_word_split(),
-            });
-        } else {
-            keep.push(rule);
+        match rule.action() {
+            FilterAction::DirMerge => nested.push(rule),
+            FilterAction::Clear => {
+                nested.clear();
+                ordinary.push(rule);
+            }
+            _ => ordinary.push(rule),
         }
     }
-    (keep, dir_merges)
+    (ordinary, nested)
 }

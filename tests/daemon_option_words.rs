@@ -171,6 +171,19 @@ impl Cell {
         module: &str,
         then: impl FnOnce(),
     ) -> Output {
+        self.run_request(pair, direction, options, module, "", then)
+    }
+
+    /// [`Cell::run_then`] for the path `request` below the module.
+    fn run_request(
+        &self,
+        pair: Pair<'_>,
+        direction: Direction,
+        options: &[&str],
+        module: &str,
+        request: &str,
+        then: impl FnOnce(),
+    ) -> Output {
         let config = self.config(direction, module);
         let mut client = Command::new(pair.client.map_or_else(oc_rsync_bin, Path::to_path_buf));
         // Keeps the daemon running until the client has ended.
@@ -182,13 +195,13 @@ impl Cell {
                 config.display()
             );
             client.env("RSYNC_CONNECT_PROG", line);
-            "rsync://127.0.0.1/m/".to_owned()
+            format!("rsync://127.0.0.1/m/{request}")
         } else {
             let daemon = OcDaemon::builder(&config)
                 .env("OC_RSYNC_DAEMON_SECCOMP", "0")
                 .spawn()
                 .expect("spawn daemon");
-            let url = format!("rsync://127.0.0.1:{}/m/", daemon.port());
+            let url = format!("rsync://127.0.0.1:{}/m/{request}", daemon.port());
             _daemon = daemon;
             url
         };
@@ -556,6 +569,18 @@ fn clients() -> Vec<PathBuf> {
 
 /// Runs each client with `options`, but lets the daemon read `words`.
 fn assert_words(direction: Direction, options: &[&str], words: &'static str, dest: &str) {
+    assert_words_at(direction, options, words, ("", "."), dest);
+}
+
+/// [`assert_words`] for a path below the module, and the path that the hook
+/// sees for it.
+fn assert_words_at(
+    direction: Direction,
+    options: &[&str],
+    words: &'static str,
+    (request, path): (&str, &str),
+    dest: &str,
+) {
     for client in clients() {
         let cell = Cell::new();
         let config = cell.config(direction, &hook_line(&cell));
@@ -568,15 +593,13 @@ fn assert_words(direction: Direction, options: &[&str], words: &'static str, des
         command
             .args(["--protocol=29", "--timeout=20"])
             .args(options);
-        let output = cell.finish(command, direction, &format!("rsync://127.0.0.1:{port}/m/"));
+        let url = format!("rsync://127.0.0.1:{port}/m/{request}");
+        let output = cell.finish(command, direction, &url);
         let stderr = String::from_utf8_lossy(&output.stderr);
         let label = format!("{} {direction:?} {words}: {stderr}", client.display());
         assert_eq!(cell.dest(), dest, "{label}");
         let seen = hook_words(&cell).join(" ");
-        assert!(
-            seen.starts_with(&format!("rsyncd {words} . ")),
-            "{label}: {seen}"
-        );
+        assert_eq!(seen, format!("rsyncd {words} . {path}"), "{label}");
         // A client that waits in vain ends with 30 here.
         assert_eq!(output.status.code(), Some(0), "{label}");
     }
@@ -708,6 +731,91 @@ fn the_pre_xfer_hook_gets_the_words_as_sent() {
         of_upstream.windows(2).all(|pair| pair[0] == pair[1]),
         "{of_upstream:?}"
     );
+}
+
+/// A wildcard is expanded in the paths only, once for the hook and the
+/// transfer, and the hook still gets the option words as sent.
+///
+/// upstream: io.c:1621-1644 read_args() expands what follows the `.` and
+/// copies what comes before it.
+#[test]
+fn a_wildcard_leaves_the_words_of_the_hook_as_sent() {
+    for_each_pair(|pair| {
+        for (direction, option, sent, request, paths) in [
+            (Pull, "-M-n", "-n", "[fg]", &["f", "g"][..]),
+            (Push, "-M--no-times", "--no-times", "t*", &["tnt"]),
+        ] {
+            let cell = Cell::new();
+            let options = ["-rt", "--protocol=33", option];
+            let line = hook_line(&cell);
+            let output = cell.run_request(pair, direction, &options, &line, request, || ());
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let label = format!("{pair:?} {direction:?} {request}: {stderr}");
+            let words = hook_words(&cell);
+            let dot = words.iter().position(|word| word == ".").expect("a dot");
+            assert!(
+                words[..dot].iter().any(|word| word == sent),
+                "{label}: {words:?}"
+            );
+            // The matches come in the order of the directory.
+            let mut seen = words[dot + 1..].to_vec();
+            seen.sort();
+            assert_eq!(seen, paths, "{label}");
+            // The dry run changes nothing, and the push goes one level down.
+            assert_eq!(cell.dest(), UNTOUCHED, "{label}");
+            let pushed = cell.path("dest/tnt/f");
+            if direction == Pull {
+                // As in a_dry_run_of_the_daemon_alone_sends_no_file().
+                assert_eq!(output.status.code(), Some(2), "{label}");
+                assert!(!pushed.exists(), "{label}");
+            } else {
+                assert_eq!(output.status.code(), Some(0), "{label}");
+                assert_eq!(fs::read_to_string(&pushed).expect("f"), "new", "{label}");
+                let time = fs::metadata(&pushed).expect("stat").modified();
+                let source = SystemTime::UNIX_EPOCH + Duration::from_secs(SOURCE_TIME);
+                assert_ne!(time.expect("time"), source, "{label}");
+                assert!(!cell.path("dest/t*").exists(), "{label}");
+            }
+        }
+    });
+    // The words of openrsync.
+    let words = "--server --sender -r -t --dirs";
+    assert_words_at(Pull, &["-rt"], words, ("f*", "f"), UPDATED);
+    let words = "--server -r -t --dirs";
+    assert_words_at(Push, &["-rt"], words, ("t*", "tnt"), UNTOUCHED);
+}
+
+/// A push goes to the path that the client names, also where the value of an
+/// option is `.` and looks like the mark in front of the paths.
+///
+/// upstream: options.c:3675 and :3688 send the value in a word of its own.
+#[test]
+fn a_dot_as_an_option_value_does_not_move_the_destination() {
+    for_each_pair(|pair| {
+        for (option, sent) in [
+            ("--temp-dir=.", "--temp-dir"),
+            ("--link-dest=.", "--link-dest"),
+            ("--copy-dest=.", "--copy-dest"),
+        ] {
+            let cell = Cell::new();
+            let line = hook_line(&cell);
+            let output = cell.run_request(pair, Push, &["-rt", option], &line, "tnt/", || ());
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let label = format!("{pair:?} {option}: {stderr}");
+            assert_eq!(output.status.code(), Some(0), "{label}");
+            assert_eq!(cell.dest(), UNTOUCHED, "{label}");
+            let pushed = fs::read_to_string(cell.path("dest/tnt/f"));
+            assert_eq!(pushed.expect("f"), "new", "{label}");
+            if pair.client.is_some() {
+                let words = hook_words(&cell);
+                let end = [sent, ".", ".", "tnt/"];
+                assert!(
+                    words.ends_with(&end.map(str::to_owned)),
+                    "{label}: {words:?}"
+                );
+            }
+        }
+    });
 }
 
 /// `refuse options` judges the words as sent, before they are folded.

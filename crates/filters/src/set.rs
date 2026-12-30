@@ -243,8 +243,17 @@ impl FilterSet {
     /// rules written in directory form. That is what upstream's `XFLG_DIR2WILD3`
     /// rewrite encodes: `- /excluded/` becomes the wildcard `/excluded/***` and
     /// covers the subtree, while `- /excluded` stays an exact compare.
+    ///
+    /// A leading `/` does not take part in the match, so `/excluded` names what
+    /// `excluded` names, and a name that is empty without it matches no rule.
+    ///
+    /// upstream: exclude.c:1008-1011 - `name = fname + (*fname == '/')`, then
+    /// `if (!*name ...) return 0`
     #[must_use]
     pub fn allows_name(&self, path: &Path, is_dir: bool) -> bool {
+        if matches!(path.as_os_str().as_encoded_bytes(), b"" | b"/") {
+            return true;
+        }
         self.inner
             .first_rule_matching_name(path, is_dir)
             .is_none_or(|rule| matches!(rule.action, FilterAction::Include))
@@ -716,6 +725,34 @@ mod tests {
                 !set.allows_name(Path::new("excluded/x2.tx"), false),
                 "{pattern}: DIR2WILD3 makes this the subtree wildcard"
             );
+        }
+    }
+
+    /// A client may spell a module path with a leading `/`. Matching it as
+    /// typed would let `/excluded` past the rule that hides `excluded`.
+    ///
+    /// upstream: exclude.c:1008 - `name = fname + (*fname == '/')`
+    #[test]
+    fn allows_name_ignores_one_leading_slash() {
+        for pattern in ["/excluded", "excluded", "/excluded/", "/excluded/***"] {
+            let set = name_set(pattern);
+            assert!(!set.allows_name(Path::new("/excluded"), true), "{pattern}");
+            assert!(set.allows_name(Path::new("/other"), true), "{pattern}");
+        }
+        assert!(!name_set("/excluded/").allows_name(Path::new("/excluded/x"), false));
+        assert!(name_set("/excluded").allows_name(Path::new("/excluded/x"), false));
+    }
+
+    /// The module root has no name, so no rule can hide it.
+    ///
+    /// upstream: exclude.c:1010-1011 - `if (!*name || ...) return 0`
+    #[test]
+    fn allows_name_never_hides_the_root() {
+        for pattern in ["*", "**", "/***"] {
+            let set = name_set(pattern);
+            assert!(set.allows_name(Path::new("/"), true), "{pattern}");
+            assert!(set.allows_name(Path::new(""), true), "{pattern}");
+            assert!(!set.allows_name(Path::new("/x"), true), "{pattern}");
         }
     }
 

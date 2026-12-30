@@ -132,13 +132,17 @@ impl PendingHook {
         self,
         request: &HookRequest,
     ) -> (WaitingHookProcess, io::PipeWriter, io::PipeReader) {
+        use std::os::unix::ffi::OsStrExt;
+
         let Self {
             mut sender,
             output,
             process,
         } = self;
         let mut message = Vec::new();
-        for text in std::iter::once(&request.request).chain(&request.arguments) {
+        let request_text = std::iter::once(OsStr::new(&request.request));
+        let arguments = request.arguments.iter().map(OsString::as_os_str);
+        for text in request_text.chain(arguments) {
             message.extend_from_slice(text.as_bytes());
             message.push(0);
         }

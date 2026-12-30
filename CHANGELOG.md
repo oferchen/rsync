@@ -127,7 +127,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - Each connection runs in its own process, so a chroot or the module's user cannot carry over to the next one. An asynchronous daemon refuses to start as root for this reason (#7711, #7718, #7719, #8027, #8028)
 - `max connections` counts on every entry point and across processes (#7440, #7917)
 - Rules that hide files from a client also hold for filter files a client names, for `-M` filter options and for names that are not UTF-8. `-M` filter options are applied; they were dropped (CVE-2026-53786, #7495, #7512, #7517, #8035, #8223, #8227, #8233, #8353, #8394)
-- **Still open:** in some cases a daemon still serves or changes files that a module's `filter` or `exclude` hides, or shows data about files outside a module without a chroot. Keep private files outside the module (#9143, #9145, #9319, #9410, #9424, #9427, #9441, #9475, #9572)
+- **Still open:** in some cases a daemon still serves or changes files that a module's `filter` or `exclude` hides, or shows data about files outside a module without a chroot. Keep private files outside the module (#9145, #9319, #9410, #9424, #9427, #9441, #9475, #9572)
 - A module root is opened as configured and only the client's part of the path is confined; it is held before the daemon gives up its privileges (#7304, #7503, #7567, #7605)
 - A module with `fake super = yes` limits `-XX` to `-X`, so a client cannot plant a stored owner or mode (#8231)
 - Shell characters are refused in the values that hooks receive, and control characters in a name-converter request (CVE-2026-53788, CVE-2026-53790, #7346, #7465, #7682)
@@ -140,6 +140,9 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - Symlink munging follows rsync 3.5.2: it refuses to run while `/rsyncd-munged` is a directory, and a daemon whose chroot is not available munges symlinks as a module without a chroot must (#7080, #7518, #8747)
 - One operator switch turns off both kernel sandboxes, Landlock and seccomp, and with `-K` the server's sandbox allows only reading behind a symlink that leaves the destination, unless `--insecure-links` is given (#7546, #7547, #9637)
 - On Windows a privilege drop that does nothing gives a warning (#7165)
+- A wildcard in a request no longer finds names that the module hides with `exclude` or `filter`. `host::m/hid/*` sent the files of a hidden directory, and `host::m/*` told the client the names of hidden files (part of #9475)
+- A module's `exclude` and `filter` rules hide everything below a hidden directory on a pull. With `exclude = d`, the sources `m/d/`, `m/d/x` and `m/d/./x` and a `--files-from` line below `d` sent the hidden files, exit 0; now they fail like missing ones, exit 23. A list whose base directory is hidden is refused with exit 3 (#9143)
+- A rule is compared with the path as the client names it, as in rsync. **A rule for the target of a visible symlink does not hide the files behind the symlink; exclude the symlink too.** Such files were left out without a message, and a rule for the symlink's own name hid nothing (#9465)
 
 ### Data loss and wrong data
 
@@ -147,6 +150,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 
 - Windows: a push, or a pull from an oc-rsync server on Windows, no longer risks sending wrong bytes for a file of 1 MiB or more, with exit 0. The fault was found by reading the code: a read could take the completion of an earlier read for its own. The sender now reads files on Windows as on every other platform (#9823)
 - Windows: after a write error the receiver waits for its other writes to end. After five seconds it reused their memory, although Windows could still read it (#9823)
+- A push with `--bwlimit` to an oc-rsync server writes to the destination. The server took the option for the destination: on macOS the files went into a new directory named after it, such as `--bwlimit=500`, exit 0. On Linux the copy failed with exit 12 and wrote nothing (#7160)
 - `--remove-source-files` and `--remove-sent-files` no longer delete files of another directory when the source directory is replaced, or a symlink to it is re-pointed, during the run. (#7581, #9243, #9251, #9370)
 - With both options a source file is removed only if it is still the file that was copied, by device and inode number; otherwise it stays, with exit 23. rsync 3.5.2 compares size and time only. On FUSE size and time still decide, and some network filesystems may keep every source file (#9243)
 - An empty `--files-from` list copies nothing, as in rsync 3.5.2. The whole source directory was copied, and with `--remove-source-files` files that nobody listed were deleted (#9175)
@@ -167,6 +171,9 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A push, pull or `--read-batch` with `-r --ignore-existing` no longer leaves out a source directory without a message when something else has its name in the destination. New files below it are copied through a symlink that stays inside the destination, or reported with exit 23 (#9768, #9796). A local copy still leaves them out (#9577)
 - A pull with several `quic://` sources refuses a source on another host or port or of another user, exit 1, as for `rsync://`. It read all of them from the first host, exit 0, and `--remove-source-files` deleted files there that nobody had named. `::module/path` is accepted after a `quic://` source, and the case of the scheme does not matter (#9740)
 - `--remove-source-files` with `--relative`, or with `--files-from` and `-L`, `-k` or `--copy-unsafe-links`, keeps a file that was copied through a symlink out of the directory the symlink is in, exit 23. It was deleted, exit 0 (#9709)
+- A push with `-R` obeys `/./` in a source name that is not valid UTF-8. The files went to the wrong directory, and `--delete` removed others, exit 0 (#9463)
+- A push or pull obeys `-/ /full/path` in the filter file of a subdirectory, anchors the rules of a filter file that another one names at its own directory, reads a file named with a path (`: /.g`) in the directories above too, and with `--delete` obeys the `/` of `:/ .f`. Excluded files were copied and protected files deleted, exit 0. With `:/ .f`, `- /x` in `d/.f` means `/x`, so `--delete` now removes a `d/x` that it kept (#9494, #9498)
+- `--files-from` with `--delete-missing-args` keeps the destination's copy of a name below a directory that a module's rule or the client's `--exclude` leaves out. It was deleted, or the run ended with exit 4 (#9143)
 
 #### Local copy only
 
@@ -223,6 +230,9 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A daemon obeys the options in every word a client sends, the last one winning. It read the letters of the first word only: a push with `-M-n --delete` changed files, and `-a` from the rsync of macOS (openrsync) copied nothing (#9711)
 - A client that uses `-s` at protocol 28 or 29 gets only the paths it names. The daemon sent the whole module, and with `--remove-source-files` emptied it (#9732)
 - A module with `charset` no longer swaps the contents of files when the client gives no `--iconv`. oc-rsync 0.6.4 is affected on a push into a module whose charset is not UTF-8: copy such files again with `--checksum` (#9174)
+- A push to a daemon with a wildcard in the destination writes to the first directory that matches, as rsync does. `src/ host::m/d*` made a new directory named `d*`, exit 0. Spaces at the start and the end of a requested path are kept; a push to `m/x ` wrote into `m/x` (#9672)
+- `host::m/*/` copies the contents of the matching directories and no files, as in rsync. It copied the directories themselves, and a file could overwrite one of the same name. A `/./` before the wildcard is obeyed, and a name that is not valid UTF-8 is found (#9476)
+- A daemon splits a `-R` source such as `./d/./f` at the `/./` after `d`. It sent `d/f`, and the client ended with exit 4 and copied nothing (#9448)
 
 #### Attributes and ACLs
 

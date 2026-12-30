@@ -73,7 +73,7 @@ pub struct FilesFromEntry {
 /// anchor with content after it, mirroring upstream's `implied_dot_dir`
 /// detection at `flist.c:2968` (`*fn == '.' && fn[1] == '/' && fn[2]`). The
 /// third-byte requirement excludes a bare `.` or `./`.
-fn has_leading_dot_anchor(name: &[u8]) -> bool {
+pub(super) fn has_leading_dot_anchor(name: &[u8]) -> bool {
     name.len() > 2 && name[0] == b'.' && name[1] == b'/'
 }
 
@@ -97,7 +97,7 @@ fn push_bytes(path: &mut PathBuf, bytes: &[u8]) {
 }
 
 /// Joins a raw byte component onto a clone of `base`, returning the new path.
-fn join_bytes(base: &Path, bytes: &[u8]) -> PathBuf {
+pub(super) fn join_bytes(base: &Path, bytes: &[u8]) -> PathBuf {
     let mut out = base.to_path_buf();
     push_bytes(&mut out, bytes);
     out
@@ -112,7 +112,7 @@ fn trim_end_slashes(mut s: &[u8]) -> &[u8] {
 }
 
 /// Strips all leading `/` bytes (byte-slice `trim_start_matches('/')`).
-fn trim_start_slashes(mut s: &[u8]) -> &[u8] {
+pub(super) fn trim_start_slashes(mut s: &[u8]) -> &[u8] {
     while let [b'/', rest @ ..] = s {
         s = rest;
     }
@@ -120,7 +120,7 @@ fn trim_start_slashes(mut s: &[u8]) -> &[u8] {
 }
 
 /// Returns the index of the first occurrence of `needle` in `haystack`.
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+pub(super) fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 

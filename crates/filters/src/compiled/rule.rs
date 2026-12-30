@@ -227,11 +227,16 @@ impl CompiledRule {
     /// The same rewrite clears `FILTRULE_DIRECTORY` on every non-include rule
     /// (exclude.c:308-310 `BITS_SETnUNSET`), so only an include keeps the
     /// negated-directory short-circuit of [`Self::matches`].
+    ///
+    /// One leading `/` is no part of the name (exclude.c:1008), but it does keep
+    /// the directory off an absolute-path rule's subject.
     pub(crate) fn matches_name(&self, path: &Path, is_dir: bool) -> bool {
         let keeps_directory_flag = matches!(self.action, FilterAction::Include);
+        let subject = self.subject(path, None);
+        let bytes = path_match_bytes(&subject);
         (keeps_directory_flag && self.negated_directory_rule_hits_non_dir(is_dir))
             || self.matches_ignoring_directory_flag(
-                &path_match_bytes(&self.subject(path, None)),
+                bytes.strip_prefix(b"/").unwrap_or(&bytes),
                 is_dir,
                 self.directory_only,
             )

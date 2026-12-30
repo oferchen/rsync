@@ -42,6 +42,7 @@ use self::literal_operands::{name_below, slashed};
 use super::GeneratorContext;
 use super::LineDir;
 use super::context::{join_source_path, reorder_source_inodes};
+use super::filters::{find_subslice, has_leading_dot_anchor, join_bytes, trim_start_slashes};
 
 pub(super) use self::entry::SenderAclTable;
 #[cfg(all(
@@ -51,6 +52,7 @@ pub(super) use self::entry::SenderAclTable;
 pub(super) use self::entry::implied_acls;
 #[cfg(all(unix, test))]
 pub(super) use self::entry::rdev_to_major_minor;
+pub(in crate::generator) use self::walk::SourceOutcome;
 
 /// Marks a directory entry as an implied parent directory on the wire.
 ///
@@ -151,16 +153,19 @@ impl GeneratorContext {
         // synthetic `.` transfer-root emission below (once per build).
         let mut implied_dot_dir = false;
         for base_path in base_paths {
-            // upstream: flist.c:3002-3009 - a non-relative DOTDIR operand's
-            // `dir` half is entered before anything is stat'd, so a failure
-            // here preempts `link_stat` and the `--missing-args` handling.
-            if !relative_paths
-                && let Some((dir, error)) =
-                    engine::local_copy::operand_change_dir_failure(base_path)
-            {
-                self.report_change_dir_failure(&dir, &error);
-                continue;
-            }
+            // upstream: flist.c:2904-2905 - operands are sanitized only while
+            // `sanitize_paths` is on. In a module whose root is `/`, as in a
+            // plain chroot, they keep the `/` after the module name, and
+            // `/./d/./f` is split in front of `d` (clientserver.c:963-964,
+            // :1107-1108).
+            let module_operand = if relative_paths && self.config.sanitize_paths {
+                daemon_module_root
+                    .as_deref()
+                    .and_then(|root| split_module_operand(base_path, root))
+            } else {
+                None
+            };
+            let base_path = module_operand.as_ref().unwrap_or(base_path);
             // upstream: flist.c:2938-2949 - non-relative mode splits each
             // positional on the LAST `/`: `dir = strrchr(fbuf, '/')` becomes
             // the parent and `fn` becomes the basename, then `chdir(dir)`
@@ -179,6 +184,19 @@ impl GeneratorContext {
             } else {
                 non_relative_walk_base(base_path)
             };
+            if self.refuses_hidden_operand_dir(&base) {
+                continue;
+            }
+            // upstream: flist.c:3002-3009 - a non-relative DOTDIR operand's
+            // `dir` half is entered before anything is stat'd, so a failure
+            // here preempts `link_stat` and the `--missing-args` handling.
+            if !relative_paths
+                && let Some((dir, error)) =
+                    engine::local_copy::operand_change_dir_failure(base_path)
+            {
+                self.report_change_dir_failure(&dir, &error, None);
+                continue;
+            }
             let (base, path) = self.open_literally(base, path)?;
             // upstream: flist.c:2917-2985 - `name_type` is a SEPARATE local
             // from `fbuf`. It is decided from the operand as typed and then
@@ -212,8 +230,9 @@ impl GeneratorContext {
             // upstream: flist.c:2579-2599 - pre-stat each top-level source and
             // apply missing_args handling. Separates "source never existed" from
             // "source vanished during recursive walk".
-            if !self.try_walk_source_entry(&base, &path, name_type)? {
-                continue;
+            match self.try_walk_source_entry(&base, &path, name_type)? {
+                SourceOutcome::Skipped => continue,
+                SourceOutcome::Missing | SourceOutcome::Walked => {}
             }
             let walked = self.file_list.len() - operand_start;
             // upstream: flist.c:2857 - `if (relative_paths &&
@@ -344,7 +363,7 @@ impl GeneratorContext {
             // cannot be entered goes to bad_path before its name is stat'd.
             if let Some(error) = dir_failures.get(&index) {
                 let dir = slashed(self.shown(&entry.base)).into_owned();
-                self.report_change_dir_failure(&dir, error);
+                self.report_change_dir_failure(&dir, error, Some(base_dir));
                 continue;
             }
             // upstream: flist.c:2968-2969, :3017-3020 - the first
@@ -370,8 +389,9 @@ impl GeneratorContext {
             // (xfer_dirs < 0) xfer_dirs = 1; }`: a --files-from run always
             // transfers directories, so the flist.c:3061-3064 skip is inert
             // here.
-            if !self.walk_source_entry(&entry.base, &entry.path, true, entry.name_type, false)? {
-                continue;
+            match self.walk_source_entry(&entry.base, &entry.path, true, entry.name_type, false)? {
+                SourceOutcome::Skipped => continue,
+                SourceOutcome::Missing | SourceOutcome::Walked => {}
             }
             if send_implied_dirs {
                 self.put_parents_ahead_of_line(entry, line_start, &mut last_parent)?;
@@ -471,7 +491,7 @@ impl GeneratorContext {
     ///   `dir` equals `lastdir`; failure goes to `bad_path`
     /// - `flist.c:678-719` `change_pathname()`
     fn enter_files_from_dirs(
-        &self,
+        &mut self,
         base_dir: &Path,
         entries: &[super::filters::FilesFromEntry],
         outside: &[usize],
@@ -665,6 +685,11 @@ impl GeneratorContext {
                 continue;
             }
             let full = entry.base.join(&ancestor);
+            // Only a hidden name under --delete-missing-args gets here with a
+            // hidden parent. Neither that parent nor one below it is looked at.
+            if self.module_hides_dir(&full) {
+                break;
+            }
             // upstream: flist.c:2583 - the stat follows symlinks, so a
             // symlinked ancestor is sent as the directory it points to; an
             // upstream receiver rejects `link/file` without `link` (flist.c:3320,
@@ -866,6 +891,9 @@ impl GeneratorContext {
                 continue;
             }
             let full = join_source_path(base, &relative_ancestor);
+            if self.module_hides_dir(&full) {
+                break;
+            }
             // upstream: flist.c:2287 - `copy_links = 1` is set before
             // emitting implied parents, so stat() follows symlinks. On
             // macOS /var is a symlink to /private/var; using
@@ -1111,20 +1139,18 @@ fn clean_relative_name(path: &Path) -> PathBuf {
 /// materialises that path at the client or is refused by the receiver's
 /// `rejecting unrequested file-list name` check (`flist.c:1392-1393`).
 ///
-/// The anchor branch needs no such treatment: a `/./` operand already carries
-/// its own base, which is upstream's `dir` half and the directory upstream
-/// `change_pathname()`s into (`flist.c:3006`).
+/// The anchor branch needs no such treatment: a `/./` operand, respelled by
+/// [`split_module_operand`] where needed, already carries its own base, which
+/// is upstream's `dir` half and the directory upstream `change_pathname()`s
+/// into (`flist.c:2995`).
 fn relative_walk_base(path: &Path, module_root: Option<&Path>) -> (PathBuf, PathBuf) {
     // upstream: flist.c:2951 - `if ((p = strstr(fbuf, "/./")) != NULL)`
-    if let Some(anchor) = find_dot_dir_anchor(path) {
-        let path_str = path.as_os_str().to_string_lossy();
-        let (head, tail) = path_str.split_at(anchor);
-        // Skip the "/./" separator (3 chars) and any extra leading slashes.
-        let rest = tail[3..].trim_start_matches('/');
+    if let Some((head, tail)) = split_at_dot_dir_anchor(path) {
+        let rest = trim_start_slashes(tail);
         let base = if head.is_empty() {
             PathBuf::from("/")
         } else {
-            PathBuf::from(head)
+            join_bytes(Path::new(""), head)
         };
         // upstream: flist.c:2998-3001 - an empty remainder is forced to `.`,
         // which after the `chdir(dir)` IS the base directory. The DOTDIR
@@ -1133,7 +1159,7 @@ fn relative_walk_base(path: &Path, module_root: Option<&Path>) -> (PathBuf, Path
         let full = if rest.is_empty() {
             base.clone()
         } else {
-            clean_relative_name(&base.join(rest))
+            clean_relative_name(&join_bytes(&base, rest))
         };
         return (base, full);
     }
@@ -1144,7 +1170,7 @@ fn relative_walk_base(path: &Path, module_root: Option<&Path>) -> (PathBuf, Path
     if let Some(root) = module_root
         && path.starts_with(root)
     {
-        return (root.to_path_buf(), path.to_path_buf());
+        return (root.to_path_buf(), clean_relative_name(path));
     }
 
     // upstream: flist.c:2911 - no "/./" anchor: the entire path is the
@@ -1167,18 +1193,13 @@ fn relative_walk_base(path: &Path, module_root: Option<&Path>) -> (PathBuf, Path
 /// `./` (no third byte) does not qualify, matching `has_leading_dot_anchor` on
 /// the `--files-from` path.
 fn operand_sets_implied_dot(path: &Path) -> bool {
-    let Some(s) = path.as_os_str().to_str() else {
-        return false;
-    };
     // upstream: flist.c:2679 - split on the first `/./`; the transmitted name is
     // everything after it (leading slashes skipped). Without a `/./` the whole
     // operand is the name.
-    let fn_part = match s.find("/./") {
-        Some(idx) => s[idx + 3..].trim_start_matches('/'),
-        None => s,
-    };
-    let b = fn_part.as_bytes();
-    b.len() > 2 && b[0] == b'.' && b[1] == b'/'
+    has_leading_dot_anchor(match split_at_dot_dir_anchor(path) {
+        Some((_, tail)) => trim_start_slashes(tail),
+        None => path.as_os_str().as_encoded_bytes(),
+    })
 }
 
 /// Whether a `--relative` operand's names are sent with a leading `/`.
@@ -1191,15 +1212,65 @@ fn operand_sets_implied_dot(path: &Path) -> bool {
 /// (flist.c:3162); the receiver does, after its sort (flist.c:3408-3411).
 fn relative_name_is_rooted(path: &Path, module_root: Option<&Path>) -> bool {
     path.has_root()
-        && find_dot_dir_anchor(path).is_none()
+        && split_at_dot_dir_anchor(path).is_none()
         && !module_root.is_some_and(|root| path.starts_with(root))
 }
 
-/// Locates the byte offset of `/./` in a path, used as the `--relative`
-/// anchor separator.
-fn find_dot_dir_anchor(path: &Path) -> Option<usize> {
-    let s = path.as_os_str().to_str()?;
-    s.find("/./")
+/// Respells a daemon's `--relative` operand that starts with `./` so that its
+/// first `/./` is the one upstream splits at.
+///
+/// Upstream looks for `/./` in the module-relative operand: `./d/./f` enters
+/// `d` and sends `f`. Joined to the module root, the leading `./` forms a
+/// `/./` of its own, ahead of the operand's. `None` when the operand has no
+/// leading `./`, or no `/./` after it; then the joined path splits correctly.
+///
+/// For operands that upstream sanitizes; the caller checks that.
+///
+/// # Upstream Reference
+///
+/// - `util1.c:1017` `glob_expand_module()` - the sender's operands are relative
+///   to the module
+/// - `flist.c:2951-2958` - the split at the first `/./`, and `clean_fname()`
+/// - `flist.c:2904-2905` - `sanitize_path()` strips the leading `/`
+fn split_module_operand(path: &Path, module_root: &Path) -> Option<PathBuf> {
+    let operand = path_bytes(path)?.strip_prefix(path_bytes(module_root)?)?;
+    let operand = trim_start_slashes(operand);
+    if !operand.starts_with(b"./") {
+        return None;
+    }
+    let pivot = find_subslice(operand, b"/./")?;
+    let mut split = module_root.to_path_buf();
+    split.extend(
+        join_bytes(Path::new(""), &operand[..pivot])
+            .components()
+            .filter(|part| !matches!(part, std::path::Component::CurDir)),
+    );
+    let mut split = split.into_os_string();
+    split.push("/./");
+    split.push(join_bytes(Path::new(""), &operand[pivot + 3..]));
+    Some(split.into())
+}
+
+/// Splits a path at its first `/./`, the `--relative` anchor, into the bytes
+/// before and after it.
+fn split_at_dot_dir_anchor(path: &Path) -> Option<(&[u8], &[u8])> {
+    let bytes = path_bytes(path)?;
+    let anchor = find_subslice(bytes, b"/./")?;
+    Some((&bytes[..anchor], &bytes[anchor + 3..]))
+}
+
+/// The bytes of a path that [`join_bytes`] turns back into the same path: all
+/// of them on Unix, where a name need not be UTF-8 (upstream: `char *`).
+#[cfg(unix)]
+fn path_bytes(path: &Path) -> Option<&[u8]> {
+    Some(path.as_os_str().as_encoded_bytes())
+}
+
+/// The bytes of a path that [`join_bytes`] turns back into the same path:
+/// `None` for a name with an unpaired surrogate, which is not UTF-8.
+#[cfg(not(unix))]
+fn path_bytes(path: &Path) -> Option<&[u8]> {
+    path.to_str().map(str::as_bytes)
 }
 
 /// Picks the `(base, path)` pair for a non-`--relative` positional, matching
@@ -1345,6 +1416,74 @@ mod relative_operand_name_tests {
                 "{no:?} must count as NORMAL_NAME"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod split_module_operand_tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{relative_walk_base, split_module_operand};
+
+    /// Measured on a rsync 3.5.2 daemon with `-rR`: each operand is sent under
+    /// the name in the last column.
+    #[test]
+    fn splits_a_module_operand_where_upstream_does() {
+        for root in ["/srv/mod", "."] {
+            for (operand, dir, name) in [
+                ("./d/./f", "d", "f"),
+                (".//d/./f", "d", "f"),
+                ("./t/./d/./f", "t", "d/f"),
+                ("././d/./f", "", "d/f"),
+                ("./d/./", "d", "."),
+                ("./d", "", "d"),
+                ("d/./f", "d", "f"),
+                ("d/f", "", "d/f"),
+            ] {
+                let joined = PathBuf::from(format!("{}/{operand}", root.trim_end_matches('/')));
+                assert_split(Path::new(root), joined, Path::new(dir), Path::new(name));
+            }
+        }
+    }
+
+    /// Upstream compares bytes, so a name or a module path that is not UTF-8 is
+    /// split at the same place.
+    #[cfg(unix)]
+    #[test]
+    fn splits_a_module_operand_that_is_not_utf8() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        type Cell = (&'static [u8], &'static [u8], &'static [u8], &'static [u8]);
+        const CELLS: [Cell; 4] = [
+            (b"/srv/mod", b"./d\xff/./f", b"d\xff", b"f"),
+            (b"/srv/mod", b"./d/./f\xff", b"d", b"f\xff"),
+            (b"/srv/m\xff", b"./d/./f", b"d", b"f"),
+            (b"/srv/m\xff", b"d\xff/./f\xff", b"d\xff", b"f\xff"),
+        ];
+        fn path(bytes: &[u8]) -> &Path {
+            Path::new(OsStr::from_bytes(bytes))
+        }
+        for (root, operand, dir, name) in CELLS {
+            let joined = path(&[root, b"/", operand].concat()).to_path_buf();
+            assert_split(path(root), joined, path(dir), path(name));
+        }
+    }
+
+    fn assert_split(root: &Path, joined: PathBuf, dir: &Path, name: &Path) {
+        let split = split_module_operand(&joined, root).unwrap_or_else(|| joined.clone());
+        let (base, path) = relative_walk_base(&split, Some(root));
+        let label = format!("{joined:?} below {root:?}: split {split:?}, base {base:?}");
+        assert_eq!(base, root.join(dir), "{label}");
+        let sent = path
+            .strip_prefix(&base)
+            .expect("the path is below its base");
+        let sent = if sent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            sent
+        };
+        assert_eq!(sent, name, "{label}");
     }
 }
 

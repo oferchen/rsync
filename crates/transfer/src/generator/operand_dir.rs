@@ -125,7 +125,7 @@ impl GeneratorContext {
     fn report_operand_dir_failure(&mut self, base: &Path, error: &io::Error) {
         // The base of an operand's `.` entry keeps the operand's spelling.
         let dir = engine::local_copy::dot_dir_operand_dir(base);
-        self.report_change_dir_failure(dir.as_deref().unwrap_or(base), error);
+        self.report_change_dir_failure(dir.as_deref().unwrap_or(base), error, None);
     }
 
     /// Under `--confine-root`, finds the directory of entry `ndx` before its
@@ -161,7 +161,7 @@ impl GeneratorContext {
                 Ok(true)
             }
             Err(error) => {
-                self.report_change_dir_failure(path.parent().unwrap_or(&path), &error);
+                self.report_change_dir_failure(path.parent().unwrap_or(&path), &error, None);
                 self.flush_flist_diagnostics(writer)?;
                 Ok(false)
             }

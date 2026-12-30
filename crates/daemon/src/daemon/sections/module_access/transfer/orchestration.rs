@@ -14,7 +14,6 @@ fn refuse_unsupported_peer_protocol(
     module: &ModuleRuntime,
     host_name: &str,
     user_name: Option<&str>,
-    client_args: &[String],
 ) -> bool {
     let Some(raw) = ctx.unsupported_peer_protocol else {
         return false;
@@ -36,7 +35,6 @@ fn refuse_unsupported_peer_protocol(
         module,
         host_name,
         user_name,
-        client_args,
         ExitCode::Protocol.as_i32(),
     );
     true
@@ -67,7 +65,6 @@ fn run_post_xfer_finalizer(
     module: &ModuleRuntime,
     host_name: &str,
     user_name: Option<&str>,
-    client_args: &[String],
     exit_status: i32,
 ) {
     if waiting_process().is_some() {
@@ -87,7 +84,8 @@ fn run_post_xfer_finalizer(
         host_name,
         user_name,
         request: ctx.request,
-        client_args,
+        // upstream: clientserver.c:1004-1031 - `post-xfer exec` sees no arguments.
+        client_args: &[],
     };
     run_post_xfer_exec(command, &xfer_ctx, exit_status, ctx.log_sink);
 }
@@ -192,7 +190,6 @@ fn refuse_client_options(
         module,
         &host_name,
         user_name,
-        client_args,
         RERR_UNSUPPORTED_EXIT_CODE,
     );
     result
@@ -256,14 +253,7 @@ fn abort_hook_start(
         SessionExit::Aborted,
         ctx.session_exit_code,
     )?;
-    run_post_xfer_finalizer(
-        ctx,
-        module,
-        host_name,
-        user_name,
-        &[],
-        MODULE_ABORT_EXIT_CODE,
-    );
+    run_post_xfer_finalizer(ctx, module, host_name, user_name, MODULE_ABORT_EXIT_CODE);
     Ok(())
 }
 
@@ -490,6 +480,8 @@ fn process_approved_module(
         }
     };
 
+    let hidden = daemon_filter_set(&daemon_filter_rules);
+
     // upstream: clientserver.c:996 `log_init(1)` - the module's own log takes
     // over only now; every line above went to the daemon's log.
     ctx.reopen_module_log(module);
@@ -567,7 +559,6 @@ fn process_approved_module(
                 module,
                 &hook_host_name,
                 auth_user.as_deref(),
-                &[],
                 RERR_UNSUPPORTED_EXIT_CODE,
             );
             return Ok(());
@@ -622,7 +613,6 @@ fn process_approved_module(
                     module,
                     &host_owned,
                     auth_user.as_deref(),
-                    &[],
                     MODULE_ABORT_EXIT_CODE,
                 );
                 return Ok(());
@@ -656,7 +646,6 @@ fn process_approved_module(
                     module,
                     &host_owned,
                     auth_user.as_deref(),
-                    &[],
                     MODULE_ABORT_EXIT_CODE,
                 );
                 return Ok(());
@@ -679,7 +668,6 @@ fn process_approved_module(
                     module,
                     &hook_host_name,
                     auth_user.as_deref(),
-                    &[],
                     RERR_UNSUPPORTED_EXIT_CODE,
                 );
                 return Ok(());
@@ -734,7 +722,6 @@ fn process_approved_module(
             module,
             &host_owned,
             auth_user.as_deref(),
-            &[],
             MODULE_ABORT_EXIT_CODE,
         );
         return Ok(());
@@ -775,7 +762,6 @@ fn process_approved_module(
             module,
             &host_owned,
             auth_user.as_deref(),
-            &[],
             RERR_UNSUPPORTED_EXIT_CODE,
         );
         return Ok(());
@@ -785,15 +771,12 @@ fn process_approved_module(
     // error message: `@ERROR: chroot failed` vs `@ERROR: setgid failed` etc.
     // After chroot the effective module path becomes the post-chroot inner
     // directory (see `config_module` below).
-    let privilege_outcome = match apply_privilege_restrictions_with_upstream_errors(
-        ctx,
-        module,
-        auth_user.as_deref(),
-        &[],
-    )? {
-        Some(outcome) => outcome,
-        None => return Ok(()),
-    };
+    let privilege_outcome =
+        match apply_privilege_restrictions_with_upstream_errors(ctx, module, auth_user.as_deref())?
+        {
+            Some(outcome) => outcome,
+            None => return Ok(()),
+        };
 
     // upstream: clientserver.c:1192 - emit `@RSYNCD: OK` now that chroot and the
     // privilege drop have succeeded; the client then switches to multiplexed
@@ -815,12 +798,16 @@ fn process_approved_module(
     let host_name_owned = ctx.host_display().to_owned();
 
     let module_path = fast_io::plain_path(&module.path);
+    let session_root = privilege_outcome.session_root().unwrap_or(&module.path);
+    let expand =
+        |list: &[String]| expand_request_paths(list, &module.name, session_root, hidden.as_ref());
+    let last_list = &client_args[last_list..];
+    let paths = expand(last_list);
     let hook_request = if pre_xfer.is_some() || name_converter.is_some() {
+        // The early list is only for the hooks; the transfer obeys the last one.
         HookRequest::new(
-            &early,
-            &client_args[last_list..],
-            &module.name,
-            privilege_outcome.session_root().unwrap_or(&module.path),
+            (&early, &expand(&early)),
+            (last_list, &paths),
             module.sanitize_paths(),
         )
     } else {
@@ -875,13 +862,8 @@ fn process_approved_module(
         if let Some(text) = failure {
             // upstream: clientserver.c:1277 - the failure path finishes
             // setup_protocol() first, so an unsupported peer is refused there.
-            if refuse_unsupported_peer_protocol(
-                ctx,
-                module,
-                &host_name_owned,
-                auth_user.as_deref(),
-                &client_args,
-            ) {
+            if refuse_unsupported_peer_protocol(ctx, module, &host_name_owned, auth_user.as_deref())
+            {
                 return Ok(());
             }
             // upstream: clientserver.c:1271-1313 - finish the protocol setup so
@@ -911,7 +893,6 @@ fn process_approved_module(
                 module,
                 &host_name_owned,
                 auth_user.as_deref(),
-                &client_args,
                 RERR_UNSUPPORTED_EXIT_CODE,
             );
             return Ok(());
@@ -922,13 +903,7 @@ fn process_approved_module(
     // its first message - the refused-option and pre-xfer error path
     // (clientserver.c:1271-1277) and start_server() (main.c:1422) alike - so an
     // unsupported peer is refused ahead of them all.
-    if refuse_unsupported_peer_protocol(
-        ctx,
-        module,
-        &host_name_owned,
-        auth_user.as_deref(),
-        &client_args,
-    ) {
+    if refuse_unsupported_peer_protocol(ctx, module, &host_name_owned, auth_user.as_deref()) {
         return Ok(());
     }
     // upstream: clientserver.c:rsync_module() -> parse_arguments() applies the
@@ -959,7 +934,6 @@ fn process_approved_module(
             module,
             &host_owned,
             auth_user.as_deref(),
-            &client_args,
             RERR_UNSUPPORTED_EXIT_CODE,
         );
         return result;
@@ -1034,7 +1008,6 @@ fn process_approved_module(
             module,
             &host_owned,
             auth_user.as_deref(),
-            &folded_args,
             RERR_SYNTAX_EXIT_CODE,
         );
         return result;
@@ -1052,7 +1025,6 @@ fn process_approved_module(
             module,
             &host_owned,
             auth_user.as_deref(),
-            &folded_args,
             RERR_SYNTAX_EXIT_CODE,
         );
         return result;
@@ -1073,7 +1045,6 @@ fn process_approved_module(
             module,
             &host_owned,
             auth_user.as_deref(),
-            &folded_args,
             RERR_SYNTAX_EXIT_CODE,
         );
         return result;
@@ -1127,7 +1098,6 @@ fn process_approved_module(
                     module,
                     &host_owned,
                     auth_user.as_deref(),
-                    &folded_args,
                     MODULE_ABORT_EXIT_CODE,
                 );
                 return Ok(());
@@ -1183,6 +1153,7 @@ fn process_approved_module(
         config_module,
         &served_root,
         negotiated_protocol,
+        paths.operands(),
     )? {
         Some(cfg) => cfg,
         None => {
@@ -1195,7 +1166,6 @@ fn process_approved_module(
                 module,
                 &host_owned,
                 auth_user.as_deref(),
-                &folded_args,
                 MODULE_ABORT_EXIT_CODE,
             );
             return Ok(());
@@ -1230,7 +1200,6 @@ fn process_approved_module(
                 module,
                 &host_owned,
                 auth_user.as_deref(),
-                &folded_args,
                 MODULE_ABORT_EXIT_CODE,
             );
             return Ok(());
@@ -1281,7 +1250,6 @@ fn process_approved_module(
             module,
             &host_owned,
             auth_user.as_deref(),
-            &folded_args,
             MODULE_ABORT_EXIT_CODE,
         );
         return Ok(());
@@ -1334,7 +1302,6 @@ fn process_approved_module(
                     module,
                     &host_owned,
                     auth_user.as_deref(),
-                    &folded_args,
                     MODULE_ABORT_EXIT_CODE,
                 );
                 return Ok(());
