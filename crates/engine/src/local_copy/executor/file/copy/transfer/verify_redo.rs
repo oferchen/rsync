@@ -133,7 +133,8 @@ pub(in crate::local_copy) fn execute_transfer(
             // stamps the redone destination with the attributes the file list
             // recorded (`set_file_attrs` reads the flist entry), not with a
             // re-stat.
-            report_verification_failure(context, record_path, &flags, false, false);
+            let retained = update_retained(outcome, &flags);
+            report_verification_failure(context, record_path, &flags, false, retained);
 
             execute_transfer_once(
                 context,
@@ -162,8 +163,8 @@ pub(in crate::local_copy) fn execute_transfer(
     // by `if (!redoing)`). Mirror that: report the discarded update and stop.
     // The exit-23 flags from `note_short_source_read` are already recorded.
     if redo_outcome != TransferOutcome::Complete {
-        let in_place = redo_outcome == TransferOutcome::VerificationFailed;
-        report_verification_failure(context, record_path, &flags, true, in_place);
+        let retained = update_retained(redo_outcome, &flags);
+        report_verification_failure(context, record_path, &flags, true, retained);
     }
 
     Ok(())
@@ -184,6 +185,17 @@ fn source_changed_redo_flags(flags: TransferFlags) -> TransferFlags {
         ignore_times_enabled: true,
         redoing: true,
         ..flags
+    }
+}
+
+/// Whether a failed pass left its update under the destination's name.
+///
+/// upstream: receiver.c:1515 - `!inplace` is part of the "discarded" test.
+fn update_retained(outcome: TransferOutcome, flags: &TransferFlags) -> bool {
+    match outcome {
+        TransferOutcome::VerificationFailed => true,
+        TransferOutcome::SourceChanged => flags.inplace_enabled,
+        TransferOutcome::ChecksumMismatch | TransferOutcome::Complete => false,
     }
 }
 
@@ -319,6 +331,20 @@ mod tests {
         // the redo. Without --sparse it must stay off.
         assert!(redo_flags(flags(), true).use_sparse_writes);
         assert!(!redo_flags(flags(), false).use_sparse_writes);
+    }
+
+    /// A source that gets shorter under `--inplace` leaves the new data in the
+    /// destination, and the line must not say that it was discarded.
+    #[test]
+    fn an_in_place_update_of_a_shorter_source_is_retained() {
+        let mut in_place = flags();
+        in_place.inplace_enabled = true;
+        assert!(update_retained(TransferOutcome::SourceChanged, &in_place));
+        assert!(!update_retained(TransferOutcome::SourceChanged, &flags()));
+        assert!(update_retained(
+            TransferOutcome::VerificationFailed,
+            &flags()
+        ));
     }
 
     #[test]

@@ -769,8 +769,8 @@ impl CopyContext<'_> {
         }
         self.record_source_read_error();
         logging::escape::eprint_terminal_fmt(format_args!(
-            "rsync: [sender] read errors mapping \"{}\": {}",
-            source.display(),
+            "rsync: [sender] read errors mapping {}: {}",
+            logging::full_fname(source),
             crate::local_copy::upstream_io_error(&Self::premature_eof_error()),
         ));
     }

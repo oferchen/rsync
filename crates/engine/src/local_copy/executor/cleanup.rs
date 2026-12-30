@@ -2274,8 +2274,8 @@ pub(crate) fn remove_opened_source_if_requested(
         // FERROR_XFER: leave the source in place and finish RERR_PARTIAL (23).
         Err(error) => {
             logging::escape::eprint_terminal_fmt(format_args!(
-                "rsync: [sender] sender failed to re-lstat \"{}\": {}",
-                source.display(),
+                "rsync: [sender] sender failed to re-lstat {}: {}",
+                context.listed_name(source, start, record_path).display(),
                 crate::local_copy::upstream_io_error(&error),
             ));
             context.record_sender_remove_error();
@@ -2299,7 +2299,7 @@ pub(crate) fn remove_opened_source_if_requested(
         {
             logging::escape::eprint_terminal_fmt(format_args!(
                 "ERROR: Skipping sender remove of destination file: {}",
-                source.display()
+                context.listed_name(source, start, record_path).display()
             ));
             context.record_sender_remove_error();
             return Ok(());
@@ -2313,7 +2313,7 @@ pub(crate) fn remove_opened_source_if_requested(
     if source_identity_changed(recorded, &current) {
         logging::escape::eprint_terminal_fmt(format_args!(
             "ERROR: Skipping sender remove for changed file: {}",
-            source.display()
+            context.listed_name(source, start, record_path).display()
         ));
         context.record_sender_remove_error();
         return Ok(());
@@ -2331,7 +2331,7 @@ pub(crate) fn remove_opened_source_if_requested(
     ) {
         logging::escape::eprint_terminal_fmt(format_args!(
             "ERROR: Skipping sender remove for changed file: {}",
-            source.display()
+            context.listed_name(source, start, record_path).display()
         ));
         context.record_sender_remove_error();
         return Ok(());
@@ -2361,8 +2361,8 @@ pub(crate) fn remove_opened_source_if_requested(
         // record the soft error so the run finishes RERR_PARTIAL (23).
         Err(error) => {
             logging::escape::eprint_terminal_fmt(format_args!(
-                "rsync: [sender] sender failed to remove \"{}\": {}",
-                source.display(),
+                "rsync: [sender] sender failed to remove {}: {}",
+                context.listed_name(source, start, record_path).display(),
                 crate::local_copy::upstream_io_error(&error),
             ));
             context.record_sender_remove_error();

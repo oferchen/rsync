@@ -246,7 +246,11 @@ fn faults(topology: &str, attempt: &Attempt) -> Vec<String> {
              a FAILED unlink and this cell proves nothing"
         ));
     }
-    if !attempt.stderr.contains("sender failed to remove") {
+    // The name is the one in the file list, without quotes, in every topology.
+    if !attempt
+        .stderr
+        .contains("rsync: [sender] sender failed to remove sub/f.txt: ")
+    {
         faults.push(format!(
             "{topology}: upstream's sender.c:470-474 text never reached the \
              observing process; on a pull that means it did not cross the wire \
