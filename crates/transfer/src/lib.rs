@@ -722,7 +722,7 @@ pub fn run_server_fds<'p>(
         let who = io_timeout_who(config.role);
         let fork_point = fork_point.clone();
         let give_up = move || {
-            let idle = limits.map(|limits| limits.write).unwrap_or_default();
+            let idle = limits.map_or_default(|limits| limits.write);
             give_up(iobuf::expired(who, fork_point.as_deref(), idle));
         };
         fast_io::transport::over_files(stdin, stdout, limits, give_up)?
