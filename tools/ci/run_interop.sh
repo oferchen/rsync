@@ -11651,11 +11651,14 @@ run_standalone_interop_tests() {
 # Detect whether the host toolchain and the workdir filesystem can actually
 # set and read back POSIX ACLs / user xattrs. Without this, -avA/-avX legs
 # would transfer nothing meaningful (source carries no ACL/xattr) and the
-# verify would degrade to a bare tree compare. Cached in HOST_ACL_OK /
+# verify would degrade to a bare tree compare. Sets HOST_ACL_OK /
 # HOST_XATTR_OK (1 = usable, 0 = not). Linux tooling (setfacl/getfacl,
 # setfattr/getfattr) - the interop harness runs on Linux CI hosts.
+#
+# Call it once, before the version jobs start: they inherit the result. When
+# each job probed for itself, one deleted the probe file while another tested
+# it, and that one skipped its ACL or xattr leg.
 detect_host_acl_xattr_support() {
-  [[ -n "${HOST_ACL_OK:-}" ]] && return
   HOST_ACL_OK=0
   HOST_XATTR_OK=0
   local probe="${workdir}/.acl-xattr-probe"
@@ -11692,7 +11695,32 @@ upstream_supports_xattr() {
   grep -qiw "xattrs" <<<"$caps" && ! grep -qi "no xattrs" <<<"$caps"
 }
 
-# Uses global $comp_src, $oc_client, $up_identity, $hard_timeout.
+# Print why an ACL or xattr leg cannot run; print nothing when it can.
+attribute_leg_gap() {
+  local eff_proto=$1 host_ok=$2 peer_supports=$3 upstream_binary=$4
+  if [[ "$eff_proto" -lt 30 ]]; then
+    echo "protocol ${eff_proto} cannot carry it"
+  elif [[ "$host_ok" != 1 ]]; then
+    echo "the host cannot set and read it"
+  elif ! "$peer_supports" "$upstream_binary"; then
+    echo "the upstream binary is built without it"
+  fi
+}
+
+# Report a leg that cannot run. Below protocol 30 there is nothing to test.
+# From 30 on the CI runner and every peer have ACLs and xattrs, so there a gap
+# is a broken setup and fails the run; elsewhere the leg is skipped.
+report_attribute_leg_gap() {
+  local leg=$1 version=$2 eff_proto=$3 gap=$4
+  if [[ "$eff_proto" -ge 30 && -n "${GITHUB_ACTIONS:-}" ]]; then
+    echo "    UNEXPECTED SKIP: ${leg} vs upstream ${version}: ${gap}"
+    return 1
+  fi
+  echo "  [info] skipping ${leg} vs upstream ${version}: ${gap}"
+}
+
+# Uses global $comp_src, $oc_client, $up_identity, $hard_timeout,
+# $HOST_ACL_OK, $HOST_XATTR_OK.
 run_comprehensive_interop_case() {
   local version=$1 upstream_binary=$2 oc_port=$3 upstream_port=$4
   local protocol_flag="${5:-}"
@@ -11743,8 +11771,7 @@ run_comprehensive_interop_case() {
     "permissions|-rlpv|perms"
     # acls / xattrs are registered below, gated on both the upstream binary's
     # advertised capability and the host filesystem actually supporting the
-    # feature (detect_host_acl_xattr_support). When unsupported the leg is
-    # honestly skipped rather than run as a no-op tree compare.
+    # feature (attribute_leg_gap).
   )
 
   # Extended scenarios for the newest upstream releases (see
@@ -11846,31 +11873,35 @@ run_comprehensive_interop_case() {
     scenarios+=("inc-recursive|-av --inc-recursive|inc-recursive")
   fi
 
+  local total=0 passed=0 known=0 unexpected=0
+
   # ACL / xattr legs gated on real capability: protocol >= 30, the upstream
   # binary must advertise the feature, AND the host filesystem must let us
   # set+read the attribute. Only then does the leg run a real -avA/-avX
   # transfer and assert the ACL/xattr round-trips (comp_run_scenario
-  # acls/xattrs verify). When unsupported the leg is skipped honestly instead
-  # of masquerading as a pass against an ACL/xattr-less peer.
-  detect_host_acl_xattr_support
-  if [[ "$eff_proto" -ge 30 && "${HOST_ACL_OK}" == 1 ]] && upstream_supports_acl "$upstream_binary"; then
+  # acls/xattrs verify), instead of masquerading as a pass against an
+  # ACL/xattr-less peer.
+  local gap
+  gap=$(attribute_leg_gap "$eff_proto" "$HOST_ACL_OK" upstream_supports_acl "$upstream_binary")
+  if [[ -z "$gap" ]]; then
     scenarios+=("acls|-avA|acls")
-  else
-    echo "  [info] proto ${eff_proto} / upstream ${version} / host lacks ACL support, skipping acls"
+  elif ! report_attribute_leg_gap acls "$version" "$eff_proto" "$gap"; then
+    total=$((total + 1))
+    unexpected=$((unexpected + 1))
   fi
   # xattrs runs against the newest upstream releases, capability- and
   # protocol-gated. The release test stays because 3.1.3 may be built without
   # --enable-xattr-support in a way upstream_supports_xattr cannot always see;
   # the proto/capability checks below are the substantive gate.
   if version_has_extended_matrix "${version}"; then
-    if [[ "$eff_proto" -ge 30 && "${HOST_XATTR_OK}" == 1 ]] && upstream_supports_xattr "$upstream_binary"; then
+    gap=$(attribute_leg_gap "$eff_proto" "$HOST_XATTR_OK" upstream_supports_xattr "$upstream_binary")
+    if [[ -z "$gap" ]]; then
       scenarios+=("xattrs|-avX|xattrs")
-    else
-      echo "  [info] proto ${eff_proto} / upstream ${version} / host lacks xattr support, skipping xattrs"
+    elif ! report_attribute_leg_gap xattrs "$version" "$eff_proto" "$gap"; then
+      total=$((total + 1))
+      unexpected=$((unexpected + 1))
     fi
   fi
-
-  local total=0 passed=0 known=0 unexpected=0
 
   # Direction 1: upstream client -> oc-rsync daemon
   start_oc_daemon_with_retry "$ocf" "$olf" "$upstream_binary" "$opf" "$oc_port"
@@ -12759,6 +12790,8 @@ failed=()
 comp_src="${workdir}/comp-source"
 setup_comprehensive_src "$comp_src"
 
+detect_host_acl_xattr_support
+
 # Directory for per-version failure results
 result_dir="${workdir}/parallel-results"
 mkdir -p "$result_dir"
@@ -12766,7 +12799,8 @@ mkdir -p "$result_dir"
 # Run all version tests (basic + comprehensive) in parallel subshells.
 # Each subshell gets its own copy of daemon PID globals, unique ports,
 # and unique temp directories. The read-only globals (comp_src, src,
-# oc_client, oc_binary, up_identity, hard_timeout) are inherited safely.
+# oc_client, oc_binary, up_identity, hard_timeout, HOST_ACL_OK,
+# HOST_XATTR_OK) are inherited safely.
 # Ports are allocated here, before the fork, so no two workers share one.
 parallel_ports=($(allocate_distinct_ephemeral_ports $((2 * ${#versions[@]}))))
 version_pids=()
