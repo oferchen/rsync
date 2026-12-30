@@ -710,13 +710,7 @@ fn a_row_shows_only_ids_that_can_be_set() {
             window,
         );
         let directory = LocalCopyChangeSet::for_existing_directory(
-            &metadata,
-            &existing,
-            &options,
-            false,
-            false,
-            false,
-            window,
+            &metadata, &existing, &options, false, false, false, window,
         );
         for row in [file, directory] {
             assert_eq!(row.owner_changed(), root, "root {root}");
