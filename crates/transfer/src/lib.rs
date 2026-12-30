@@ -1533,6 +1533,7 @@ fn run_server_on_core(
         Err(error) if !is_early_close_error(&error) => Err(error),
         _ => Ok(stats),
     });
+    let outcome = outcome.map_err(|error| iobuf::Core::name_stop(&core, error));
 
     match outcome {
         Ok(stats) => Ok(stats),

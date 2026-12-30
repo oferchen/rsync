@@ -38,6 +38,9 @@ pub(crate) struct IoTimeout {
     last_output: Option<Instant>,
     /// Finds the waits after which the time must not be judged.
     late: LateWaits,
+    /// The end of the last wait that took the whole timeout or longer, and how
+    /// long it took. No wait is meant to, so this process was stopped.
+    stopped: Option<(Instant, Duration)>,
 }
 
 impl IoTimeout {
@@ -57,6 +60,7 @@ impl IoTimeout {
             last_io: None,
             last_output: None,
             late: LateWaits::default(),
+            stopped: None,
         }
     }
 
@@ -150,8 +154,28 @@ impl IoTimeout {
         let (Some(began), Some(bound)) = (began, bound) else {
             return false;
         };
-        let took = self.now().saturating_duration_since(began);
+        let now = self.now();
+        let took = now.saturating_duration_since(began);
+        // Half of a short timeout, rounded up, can be all of it.
+        if let (Some(limit), Some(longest)) = (self.limit(), self.wait_bound())
+            && took >= limit.max(longest * 2)
+        {
+            self.stopped = Some((now, took));
+        }
         self.late.forgive(bound, took)
+    }
+
+    /// The timeout as the error of a receiving side that has lost its connection
+    /// right after it was stopped for the whole timeout; `None` in any other case.
+    /// The loss counts while the next wait could still be running.
+    ///
+    /// upstream: after the fork the generator decides. It does not read the
+    /// connection, so it does not see the end of it but the time (io.c
+    /// check_timeout()).
+    pub(crate) fn expired_in_a_stop(&self) -> Option<io::Error> {
+        let (end, took) = self.stopped?;
+        let since = self.now().saturating_duration_since(end);
+        (self.forked() && since < self.wait_bound()?).then(|| self.expired(took))
     }
 
     /// Called when a wait ended with nothing ready: fails once the connection
@@ -291,6 +315,38 @@ mod tests {
         assert!(!timeout.keepalive_is_due());
         offset.set(Duration::from_secs(3));
         assert!(timeout.keepalive_is_due());
+    }
+
+    /// WHY: the exit code must be 30 only if this process really was stopped for
+    /// the whole timeout. A wait that ran as long as it may, or a little longer on
+    /// a busy machine, must not turn a broken connection into a timeout. With a
+    /// timeout of one second the longest wait is as long as the timeout itself.
+    #[test]
+    fn only_a_wait_of_the_whole_timeout_and_twice_its_limit_was_a_stop() {
+        for secs in 1..=999 {
+            let limit = Duration::from_secs(secs);
+            let longest = IoTimeout::new(Some(secs), "").wait_bound().unwrap();
+            for (took, stopped) in [
+                (longest, false),
+                (longest + Duration::from_millis(500), false),
+                (longest * 2, longest * 2 >= limit),
+                (limit.max(longest * 2), true),
+            ] {
+                let (clock, offset) = fake_clock();
+                let mut timeout = IoTimeout::with_clock(Some(secs), "Receiver", clock);
+                let point = Arc::new(ForkPoint::default());
+                point.mark(0);
+                timeout.name_after_fork(point);
+                let began = timeout.start_of_wait();
+                offset.set(took);
+                timeout.was_late(began, Some(longest));
+                assert_eq!(
+                    timeout.expired_in_a_stop().is_some(),
+                    stopped,
+                    "--timeout={secs}, a wait of {took:?}"
+                );
+            }
+        }
     }
 
     /// WHY: without `--timeout` an idle connection is never declared dead.

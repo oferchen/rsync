@@ -175,6 +175,25 @@ impl<'a> Core<'a> {
         }
     }
 
+    /// `error` of a role that has ended, or the timeout if the connection was lost
+    /// while this receiving side was stopped for the whole of `--timeout`. The
+    /// other side has given up in that time. A side that has not lost its
+    /// connection goes on after a stop, so this only names a failure.
+    pub(crate) fn name_stop(core: &SharedCore<'a>, error: io::Error) -> io::Error {
+        let core = core.borrow();
+        let lost = match error.kind() {
+            io::ErrorKind::UnexpectedEof => core.in_eof,
+            io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::BrokenPipe => true,
+            _ => false,
+        };
+        if !lost || crate::remote_exit_code(&error).is_some() {
+            return error;
+        }
+        core.timeout.expired_in_a_stop().unwrap_or(error)
+    }
+
     /// Whether the connection can be watched for input while output waits.
     pub(crate) fn can_poll(core: &SharedCore<'a>) -> bool {
         core.borrow().transport.can_poll()
@@ -1137,6 +1156,97 @@ mod tests {
                     assert!(!goes_on, "{waits} waits: {error}");
                     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
                 }
+            }
+        }
+    }
+
+    /// A peer that writes `tail` and closes while this process is stopped for
+    /// `took` in its only wait.
+    struct GoneInAStop {
+        clock: Rc<std::cell::Cell<Duration>>,
+        took: Duration,
+        tail: &'static [u8],
+    }
+
+    impl Transport for GoneInAStop {
+        fn try_read(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
+            if !self.took.is_zero() {
+                return Ok(None);
+            }
+            self.tail.read(buf).map(Some)
+        }
+
+        fn try_write(&mut self, buf: &[u8]) -> io::Result<Option<usize>> {
+            Ok(Some(buf.len()))
+        }
+
+        fn wait(
+            &mut self,
+            _: bool,
+            _: bool,
+            _: Option<Duration>,
+        ) -> io::Result<fast_io::transport::Readiness> {
+            self.clock
+                .set(self.clock.get() + std::mem::take(&mut self.took));
+            Ok(fast_io::transport::Readiness {
+                readable: true,
+                writable: false,
+            })
+        }
+    }
+
+    /// WHY: rsync's receiving side that was stopped for longer than `--timeout`
+    /// exits 30, and a script may look for that. Ours finds that the sender has
+    /// gone, which is exit 12. The sending side of rsync reports the lost
+    /// connection as well, and so does a receiving side before the fork or one
+    /// that was not stopped. What arrived before the end is still read, and an
+    /// error that is not the connection's keeps its own name.
+    #[test]
+    fn a_connection_lost_in_a_stop_is_a_timeout_on_the_receiving_side() {
+        use io::ErrorKind::{ConnectionReset, InvalidData, TimedOut, UnexpectedEof};
+        let long = Duration::from_secs(20);
+        let short = Duration::from_secs(1);
+        for (forked, took, fails, named) in [
+            (Some(true), long, UnexpectedEof, TimedOut),
+            (Some(true), long, ConnectionReset, TimedOut),
+            (Some(true), long, InvalidData, InvalidData),
+            (Some(true), short, UnexpectedEof, UnexpectedEof),
+            (Some(false), long, UnexpectedEof, UnexpectedEof),
+            (None, long, UnexpectedEof, UnexpectedEof),
+        ] {
+            let offset = Rc::new(std::cell::Cell::new(Duration::ZERO));
+            let base = std::time::Instant::now();
+            let reading = Rc::clone(&offset);
+            let clock: super::super::timeout::Clock = Rc::new(move || base + reading.get());
+            let core = Core::new(
+                Box::new(GoneInAStop {
+                    clock: offset,
+                    took,
+                    tail: b"tail",
+                }),
+                Vec::new(),
+                IoTimeout::with_clock(Some(5), "Receiver", clock),
+            );
+            Core::start_buffering(&core, Arc::new(AtomicU64::new(0)));
+            if let Some(forked) = forked {
+                let point = Arc::new(ForkPoint::default());
+                Core::name_timeout_after_fork(&core, Arc::clone(&point));
+                if forked {
+                    point.mark(0);
+                }
+            }
+            let mut got = Vec::new();
+            CoreReader::new(&core).read_to_end(&mut got).unwrap();
+            assert_eq!(got, b"tail");
+
+            let error = Core::name_stop(&core, fails.into());
+
+            assert_eq!(error.kind(), named, "{forked:?} {took:?} {fails:?}");
+            if named == TimedOut {
+                assert_eq!(
+                    error.to_string(),
+                    "[generator] io timeout after 20 seconds -- exiting"
+                );
             }
         }
     }
