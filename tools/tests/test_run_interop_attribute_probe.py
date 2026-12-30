@@ -16,6 +16,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "tools" / "ci" / "run_interop.sh"
+KNOWN_FAILURES = REPO / "tools" / "ci" / "known_failures.conf"
 PROBE = "detect_host_acl_xattr_support"
 HELPERS = (
     "upstream_supports_acl",
@@ -107,6 +108,30 @@ class SkipIsAFailureInCiTests(unittest.TestCase):
         # A later reset would drop the count.
         self.assertEqual(body.count("unexpected=0"), 1)
         self.assertLess(body.index("unexpected=0"), body.index("report_attribute_leg_gap"))
+
+
+class AclFailuresCountTests(unittest.TestCase):
+    """A failed ACL leg is known only where rsync has no ACLs on the wire."""
+
+    def _known(self, direction: str, forced_protocol: str) -> bool:
+        script = 'source "$1"; is_known_failure_from_conf "$2" acls "$3"'
+        result = subprocess.run(
+            ["bash", "-c", script, "bash", str(KNOWN_FAILURES), direction, forced_protocol],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.stderr, "")
+        return result.returncode == 0
+
+    def test_a_failure_from_protocol_30_on_is_reported(self) -> None:
+        for direction in ("up", "oc"):
+            for protocol in ("", "30", "33"):
+                with self.subTest(direction=direction, protocol=protocol):
+                    self.assertFalse(self._known(direction, protocol))
+
+    def test_protocol_29_has_no_acls(self) -> None:
+        self.assertTrue(self._known("up", "29"))
 
 
 if __name__ == "__main__":
