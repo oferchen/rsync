@@ -271,7 +271,7 @@ fn set_reparse_data(
     const HEADER: usize = 8;
     let (stored_bytes, shown_bytes) = (size_of_val(stored), size_of_val(shown));
     let is_symlink = flags.is_some();
-    // Four offsets and lengths, the flags, and both names.
+    // Four offsets and lengths, both names, and the flags or two NULs.
     let length = 8 + stored_bytes + shown_bytes + 4;
     if HEADER + length > crate::reparse_point::MAXIMUM_DATA_SIZE {
         return Err(io::Error::new(
