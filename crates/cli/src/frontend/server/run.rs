@@ -1183,19 +1183,11 @@ where
             }
             let signalled = core::signal::shutdown_reason().is_some();
             let report_framed = report_framed.load(std::sync::atomic::Ordering::Relaxed);
-            // upstream: cleanup.c:262-277 - a forked receiver dying with one of
-            // the unannounced codes flushes none of its queued messages, so its
-            // own report never leaves it; the generator meets end-of-file on
-            // the error pipe and reports that instead (io.c:305-309), on stderr
-            // only when its messages are not framed (log.c:626). A signal
-            // exits with RERR_SIGNAL first (io.c:619-624), which is announced.
+            // A signal exits with RERR_SIGNAL first (io.c:619-624), which is
+            // announced. The report goes to stderr only when the generator's
+            // messages are not framed (log.c:626).
             if !signalled
-                && role == ServerRole::Receiver
-                && let Some(generator_read) = fork_point.total_read_at_fork()
-                && core::exit_code::receiver_exit_is_unannounced(
-                    core::exit_code::cause_line_exit_code(&e)
-                        .unwrap_or_else(|| core::exit_code::ExitCode::from_io_error(&e)),
-                )
+                && let Some(generator_read) = read_until_receiver_ended(role, &fork_point, &e)
             {
                 if !report_framed {
                     for line in
@@ -1222,6 +1214,28 @@ where
             report_server_failure(stderr, program_brand, who, &e, signalled, false)
         }
     }
+}
+
+/// How much the generator of a forked server has read, if `error` ends its receiver
+/// without a word. The generator then reports the end of the error pipe.
+///
+/// upstream: cleanup.c _exit_cleanup() - a receiver that dies with one of the
+/// unannounced codes flushes none of its queued messages; io.c whine_about_eof().
+/// A timeout is not one of them: io.c check_timeout() returns early in the receiver,
+/// so it is the generator that times out, and it exits with its own code.
+fn read_until_receiver_ended(
+    role: core::server::ServerRole,
+    fork_point: &core::server::ForkPoint,
+    error: &io::Error,
+) -> Option<u64> {
+    use core::exit_code::ExitCode;
+
+    let code = core::exit_code::cause_line_exit_code(error)
+        .unwrap_or_else(|| ExitCode::from_io_error(error));
+    let silent = role == core::server::ServerRole::Receiver
+        && code != ExitCode::Timeout
+        && core::exit_code::receiver_exit_is_unannounced(code);
+    fork_point.total_read_at_fork().filter(|_| silent)
 }
 
 /// Ends the process with `error` while the transfer is stuck in a call that cannot
@@ -1701,6 +1715,26 @@ fn write_server_error_with_code<Err: Write>(
 #[cfg(test)]
 mod failure_report_tests {
     use super::*;
+
+    /// WHY: a user who set `--timeout` looks for exit 30. After the fork point the
+    /// server reported every timeout as a closed connection, exit 12.
+    ///
+    /// upstream: io.c check_timeout() leaves the timeout to the generator.
+    #[test]
+    fn a_timeout_after_the_fork_is_not_a_closed_connection() {
+        use core::server::{ForkPoint, ServerRole};
+
+        let fork_point = ForkPoint::default();
+        let ended = |role, kind: io::ErrorKind| {
+            read_until_receiver_ended(role, &fork_point, &kind.into())
+        };
+        let closed = io::ErrorKind::ConnectionReset;
+        assert_eq!(ended(ServerRole::Receiver, closed), None, "one process");
+        fork_point.mark(7);
+        assert_eq!(ended(ServerRole::Receiver, closed), Some(7));
+        assert_eq!(ended(ServerRole::Receiver, io::ErrorKind::TimedOut), None);
+        assert_eq!(ended(ServerRole::Generator, closed), None);
+    }
 
     /// A signal that arrives while a failure with its own cause line is
     /// unwinding reports the signal alone: handle_kill_signal() exits with
