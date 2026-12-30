@@ -11339,6 +11339,36 @@ fn hidden_operand_under_delete_missing_args_sends_its_visible_parents() {
     }
 }
 
+/// WHY: a hidden name counts as missing, and a missing name under
+/// `--delete-missing-args` makes the client delete its copy. The module's rules
+/// are part of the general ones, too, but there a rule from a merged file is
+/// compared with the name that is sent, `d/x`. Only the name in the module,
+/// `s/d/x`, tells that this file is hidden and not gone.
+#[cfg(unix)]
+#[test]
+fn a_file_hidden_by_its_name_in_the_module_is_not_sent_as_missing() {
+    let temp = test_support::create_tempdir();
+    let root = temp.path();
+    let base = root.join("s");
+    fs::create_dir_all(base.join("d")).unwrap();
+    fs::write(base.join("d/x"), "secret").unwrap();
+    let rules = || {
+        let rule = ::filters::FilterRule::exclude("/s/d/x");
+        ::filters::FilterSet::from_rules([rule]).unwrap()
+    };
+
+    let mut ctx = module_context(root, true, &[]);
+    ctx.filter_chain = ::filters::FilterChain::new(rules());
+    ctx.filter_chain.set_daemon_filter_gate(rules());
+    ctx.filter_chain.set_daemon_gate_root(root);
+    ctx.config.file_selection.delete_missing_args = true;
+    ctx.compat_flags = Some(protocol::CompatibilityFlags::INC_RECURSE);
+    let line = files_from_entries(&base, vec![base.join("d/x")]);
+    ctx.build_file_list_with_base(&base, &line).unwrap();
+
+    assert_eq!(sent_names(&ctx), ["d"]);
+}
+
 /// What a name is on disk is read for every line. A base that starts to lead
 /// elsewhere, and a file that becomes a directory a rule hides, are both seen.
 #[cfg(unix)]
