@@ -425,8 +425,10 @@ def speed(client, programs):
                         command = [client, *options, "-e", shell_command("shell", kind), f"--rsync-path={program}"]
                         began = time.perf_counter()
                         subprocess.run([*command, *operands], cwd=root, stdin=subprocess.DEVNULL, check=True)
+                        took = time.perf_counter() - began
+                        print(f"round {turn} | {tree.name} | {kind} | {route} | {name} | {took:.2f} s", flush=True)
                         if turn:
-                            seconds[name].append(time.perf_counter() - began)
+                            seconds[name].append(took)
                 same = digest(copy) == digest(tree)
                 wrong |= not same
                 medians = {name: statistics.median(times) for name, times in seconds.items()}
