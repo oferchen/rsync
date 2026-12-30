@@ -396,6 +396,9 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 
 - **Several sources in one pull:** `rsync://h/mod/a rsync://h/mod/b` copies every source. Only the first was copied, exit 0. Sources that do not belong together are refused with exit 1 (#8861)
 - **A push or pull that updates many changed files ends.** With about 40 changed files of 1 MiB or more, both sides could wait for each other forever and no file was updated. It happened when oc-rsync received, also from rsync, on Linux and Windows (#9970)
+- A client of a daemon (`rsync://`, `host::module`, also over a remote shell) reads the daemon's output while it waits to write, as rsync does. So a pull asks for more changed files ahead over a connection with a delay, and a large request no longer stops it while the daemon writes a file list. **Still open:** `quic://`, `ssh://` and Windows (part of #9991)
+- `--timeout` no longer counts the time in which the program worked on its own files or was stopped, for example with Ctrl-Z. A copy could end with exit 30 although the other side had only waited for it
+- The timeout of a daemon ends a pull from it with exit 30 and the line of rsync, also without `--timeout` on the client (part of #9924)
 - **Hangs:** a push or pull no longer hangs on per-file errors, an empty file list, a FIFO used as a basis, many hard links, a server with a failing receiver, or a disk error on a daemon push (#6945, #6955, #7594, #8229, #8352, #8406)
 - SIGINT, SIGTERM and SIGHUP stop a transfer that waits for its peer, with exit 20. A server stops at the next message and keeps a partial file only with `--partial` or `--partial-dir` (#6961, #8321, #8404)
 - `--timeout` is enforced by a remote-shell server, exit 30, and keepalive messages follow rsync 3.5.2 (#7347, #8306, #8409, #8707)

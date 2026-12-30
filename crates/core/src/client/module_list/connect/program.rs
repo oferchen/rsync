@@ -517,6 +517,16 @@ pub(in crate::client) enum ProgramWriter {
 }
 
 #[cfg(unix)]
+impl std::os::fd::AsFd for ProgramWriter {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        match self {
+            Self::Socket(s) => std::os::fd::AsFd::as_fd(s),
+            Self::Pipe(p) => std::os::fd::AsFd::as_fd(p),
+        }
+    }
+}
+
+#[cfg(unix)]
 impl Write for ProgramWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self {

@@ -280,6 +280,10 @@ mod unix {
             attribute_to_shutdown(non_blocking(|| self.output.write(buf)))
         }
 
+        fn flush(&mut self) -> io::Result<()> {
+            self.output.flush()
+        }
+
         fn wait(
             &mut self,
             input: bool,

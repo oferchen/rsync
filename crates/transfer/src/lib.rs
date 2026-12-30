@@ -184,7 +184,7 @@ pub use self::handshake::{
     perform_handshake, perform_handshake_with_max, perform_legacy_handshake,
     perform_server_handshake,
 };
-pub use self::iobuf::PeerWriteError;
+pub use self::iobuf::{PeerWriteError, TimeoutExpired};
 pub use self::reader::RemoteExitError;
 pub use self::receiver::{
     BackupDirRefusal, DestRootMkdirError, DestRootSelectError, ListOnlyEntry, OptionsRejected,
@@ -1207,7 +1207,13 @@ fn run_server_on_core(
         && config.connection.client_mode
         && config.role == crate::role::ServerRole::Receiver
     {
-        reader.enable_io_timeout_adoption(handshake.io_timeout.map(|secs| secs as u32), reapply);
+        // The socket's own timeouts mean nothing to a connection that is polled.
+        let waits = iobuf::Core::shared_timeout(&core);
+        let adopt = IoTimeoutReapply(Arc::new(move |secs: u32| {
+            waits.store(u64::from(secs), std::sync::atomic::Ordering::Relaxed);
+            reapply.apply(secs)
+        }));
+        reader.enable_io_timeout_adoption(handshake.io_timeout.map(|secs| secs as u32), adopt);
     }
 
     // upstream: io.c:1890 MSG_DELETED -> log.c:1197-1205 log_delete() - the client

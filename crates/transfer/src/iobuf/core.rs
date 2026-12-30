@@ -159,6 +159,11 @@ impl<'a> Core<'a> {
         core.borrow_mut().timeout.arm_if_unset(secs);
     }
 
+    /// The core's timeout in seconds, for a client that adopts the daemon's.
+    pub(crate) fn shared_timeout(core: &SharedCore<'a>) -> Arc<AtomicU64> {
+        core.borrow().timeout.shared_limit()
+    }
+
     /// Starts counting output into `write_counter` and pacing it by
     /// `limiter`, from the point upstream's writes start going through
     /// perform_io() (upstream: io.c:2828 io_start_multiplex_out(), or
@@ -392,8 +397,12 @@ impl<'a> Core<'a> {
     }
 
     /// Hands the transport the queued output it has room for. Returns whether
-    /// none is left.
+    /// none is left. The end of it is flushed, as the flush of the caller that
+    /// queued it is long over: a corked socket would hold it back.
     fn send_queued(&mut self) -> io::Result<bool> {
+        if self.queued.is_empty() {
+            return Ok(true);
+        }
         while !self.queued.is_empty() {
             let (front, _) = self.queued.as_slices();
             let written = self
@@ -412,6 +421,7 @@ impl<'a> Core<'a> {
                 }
             }
         }
+        self.transport.flush()?;
         Ok(true)
     }
 
@@ -510,6 +520,7 @@ impl<'a> Core<'a> {
         } else {
             !want_output
         };
+        let began = self.timeout.start_of_wait();
         let ready = match self
             .transport
             .wait(poll_input, want_output, self.timeout.wait_bound())
@@ -519,7 +530,7 @@ impl<'a> Core<'a> {
         };
         crate::shared::check_shutdown()?;
         if !ready.readable && !ready.writable {
-            return self.timeout.check();
+            return self.timeout.check(began);
         }
         if ready.readable && self.buffering() {
             self.fill_input(!want_output)?;
@@ -1046,6 +1057,60 @@ mod tests {
             );
             assert_eq!(*bounds.borrow(), vec![Some(Duration::from_secs(3)); 3]);
         }
+    }
+
+    /// A socket that holds short output back until it is flushed, and a peer that
+    /// answers once it has got it.
+    struct Corked {
+        written: bool,
+        flushed: bool,
+    }
+
+    impl Transport for Corked {
+        fn try_read(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
+            Ok(self.flushed.then(|| {
+                buf[0] = b'x';
+                1
+            }))
+        }
+
+        fn try_write(&mut self, buf: &[u8]) -> io::Result<Option<usize>> {
+            self.written = true;
+            Ok(Some(buf.len()))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.flushed = self.written;
+            Ok(())
+        }
+
+        fn wait(
+            &mut self,
+            _: bool,
+            _: bool,
+            _: Option<Duration>,
+        ) -> io::Result<fast_io::transport::Readiness> {
+            Err(io::Error::other("the request is still in the socket"))
+        }
+    }
+
+    /// WHY: a request that found no room leaves with a later read, long after the
+    /// flush of its writer. A corked socket keeps the end of it, and the sender
+    /// would wait for that while this side waits for the answer.
+    #[test]
+    fn queued_output_is_flushed_before_the_wait_for_its_answer() {
+        let core = Core::new(
+            Box::new(Corked {
+                written: false,
+                flushed: false,
+            }),
+            Vec::new(),
+            IoTimeout::new(None, "Receiver"),
+        );
+        Core::start_buffering(&core, Arc::new(AtomicU64::new(0)));
+        core.borrow_mut().queued.extend(b"request");
+        let mut answer = [0u8; 1];
+        CoreReader::new(&core).read_exact(&mut answer).unwrap();
     }
 
     /// WHY: a read waits for input and returns it, and a peer that closes is
