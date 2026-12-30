@@ -669,21 +669,29 @@ fn remove_entry(
     remove_open(&entry, ignore_read_only)
 }
 
-/// Refuses to remove or replace the open `entry` when a volume is mounted
-/// there, whoever mounted it: the mount would be gone, and what is copied next
-/// would land on the volume that holds the folder. `found` is its metadata.
+/// Whether the open `entry` is a folder where a volume is mounted, whoever
+/// mounted it. `found` is its metadata.
 ///
 /// # Errors
 ///
-/// `ERROR_BUSY`, as `EBUSY` of `rmdir(2)` on a mount point.
+/// The error of reading where the entry leads.
+pub(crate) fn is_mounted(entry: &File, found: &std::fs::Metadata) -> io::Result<bool> {
+    Ok(found.is_symlink() && target_of(entry)? == LinkTarget::Mounted)
+}
+
+/// Refuses to remove or replace the open `entry` when a volume is mounted
+/// there: the mount would be gone, and what is copied next would land on the
+/// volume that holds the folder. `found` is its metadata.
+///
+/// # Errors
+///
+/// `ERROR_BUSY`, as `EBUSY` of `rmdir(2)` on a mount point, or the error of
+/// [`is_mounted`].
 pub(crate) fn refuse_mounted(entry: &File, found: &std::fs::Metadata) -> io::Result<()> {
-    if !found.is_symlink() {
-        return Ok(());
+    if is_mounted(entry, found)? {
+        return Err(os_error(ERROR_BUSY));
     }
-    match target_of(entry)? {
-        LinkTarget::Volume(_) | LinkTarget::OnVolume => Err(os_error(ERROR_BUSY)),
-        LinkTarget::Relative(_) | LinkTarget::Other => Ok(()),
-    }
+    Ok(())
 }
 
 /// Removes the entry open as `entry`; only the newer form can ignore the

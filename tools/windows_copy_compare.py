@@ -584,6 +584,9 @@ def mounts(builds):
         (["-rK", *delete], "with sub"),
         (["-r", *delete], "without sub"),
         (["-rK", *delete], "without sub"),
+        (["-r", "--insecure-links"], "with sub"),
+        (["-rK", "--insecure-links"], "with sub"),
+        (["-r", "--insecure-links", *delete], "without sub"),
     ):
         source = sources[source_name]
         for kind, (behind, make) in kinds.items():

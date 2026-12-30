@@ -540,16 +540,16 @@ fn the_content_must_come_from_the_file_that_was_opened() {
 /// `EBUSY`.
 #[test]
 fn a_mounted_folder_is_not_removed() {
-    use crate::win_symlink::{make_junction, make_mount_point};
+    use crate::test_mounts::mount_by_hand;
     const VOLUME: &str = r"\\?\Volume{1c428ef6-0000-0000-0000-010000000000}\";
     let (temp, held) = fixture();
+    let directory = temp.path().join("d");
     let folder = format!("{VOLUME}folder");
-    fs::create_dir(temp.path().join("d").join("t")).expect("t");
-    let inner = open_place(&temp.path().join("d").join("t")).expect("hold t");
+    fs::create_dir(directory.join("t")).expect("t");
     for (name, volume) in [("root", VOLUME), ("folder", folder.as_str())] {
-        for directory in [&held, &inner] {
-            let entry = create(directory, &leaf(name), New::Directory).expect(name);
-            make_mount_point(&entry, volume).expect(name);
+        for path in [directory.join(name), directory.join("t").join(name)] {
+            fs::create_dir(&path).expect(name);
+            mount_by_hand(&path, volume).expect(name);
         }
         for result in [
             remove(&held, &leaf(name), Kind::NotDirectory),
@@ -560,11 +560,13 @@ fn a_mounted_folder_is_not_removed() {
             let error = result.expect_err(name);
             assert_eq!(error.raw_os_error(), Some(ERROR_BUSY.cast_signed()));
         }
-        assert!(names(&held).expect("list").iter().any(|found| found == name));
-        assert!(names(&inner).expect("list").iter().any(|found| found == name));
+        for path in [directory.join(name), directory.join("t").join(name)] {
+            let found = fs::symlink_metadata(&path).expect(name);
+            assert!(found.is_symlink(), "{path:?} is still mounted");
+        }
     }
-    let entry = create(&held, &leaf("j"), New::Directory).expect("j");
-    make_junction(&entry, &temp.path().join("other")).expect("junction");
-    drop(entry);
+    let junction = create(&held, &leaf("j"), New::Directory).expect("j");
+    crate::win_symlink::make_junction(&junction, &temp.path().join("other")).expect("junction");
+    drop(junction);
     remove(&held, &leaf("j"), Kind::Directory).expect("a junction is removed");
 }

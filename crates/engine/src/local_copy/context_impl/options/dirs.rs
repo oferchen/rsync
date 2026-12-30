@@ -121,6 +121,9 @@ impl CopyContext<'_> {
     /// Whether a symlink occupying one destination path level is followed
     /// rather than deleted and recreated as a real directory.
     ///
+    /// A folder on Windows where a volume is mounted looks like a symlink here
+    /// and is entered only with `--insecure-links`.
+    ///
     /// Upstream reaches this decision from three separate places, and each
     /// grants the follow on its own:
     ///
@@ -164,6 +167,7 @@ impl CopyContext<'_> {
             || (self.relative_paths_enabled()
                 && !self.implied_dirs_enabled()
                 && self.symlink_stays_within_destination(parent))
+            || fast_io::destination_at::enters_mounted_folder(parent)
     }
 
     /// Whether an existing symlink standing at `parent` resolves to a location

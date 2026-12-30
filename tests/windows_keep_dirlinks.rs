@@ -836,54 +836,157 @@ fn the_run_may_remove_and_replace_what_it_holds() {
     report(wrong);
 }
 
-/// `dest/sub` with the volume of the temporary directory mounted there.
-/// `mountvol` needs an administrator, as the CI user is.
-fn mount(root: &Path) {
-    let sub = root.join("dest").join("sub");
-    fs::create_dir_all(&sub).expect("sub");
-    let full = std::path::absolute(root).expect("full path");
-    let drive = full.components().next().expect("drive").as_os_str();
-    let mountvol = |arguments: &[&std::ffi::OsStr]| {
-        let output = Command::new("mountvol")
-            .args(arguments)
-            .output()
-            .expect("run mountvol");
-        assert!(output.status.success(), "{arguments:?}: {output:?}");
-        String::from_utf8_lossy(&output.stdout).trim().to_owned()
-    };
-    let drive = format!(r"{}\", drive.to_string_lossy());
-    let volume = mountvol(&[drive.as_ref(), "/L".as_ref()]);
-    mountvol(&[sub.as_os_str(), volume.as_ref()]);
+/// What is mounted at `dest/sub`. Only `Folder` may be combined with
+/// `--delete`: the other two lead to the root of the drive that holds the
+/// temporary directory, and a fault would delete what is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mount {
+    /// By `mountvol`, which needs an administrator, as the CI user is.
+    Real,
+    /// The same by hand, as any user can do it.
+    Volume,
+    /// By hand, to the folder `outside` on the volume.
+    Folder,
 }
 
-/// A mounted folder is not removed to make room and not deleted: the mount
-/// would be gone, and the files would land on the wrong volume with exit 0.
+const MOUNTS: [Mount; 3] = [Mount::Real, Mount::Volume, Mount::Folder];
+
+impl Mount {
+    /// Makes `dest/sub` and returns the directory behind it.
+    fn make(self, root: &Path) -> std::path::PathBuf {
+        let sub = root.join("dest").join("sub");
+        fs::create_dir_all(&sub).expect("sub");
+        let outside = std::path::absolute(root.join("outside")).expect("full path");
+        let mut names = outside.components();
+        let drive = names.next().expect("drive").as_os_str().to_string_lossy();
+        let drive = format!(r"{drive}\");
+        names.next();
+        let mountvol = |arguments: &[&std::ffi::OsStr]| {
+            let output = Command::new("mountvol")
+                .args(arguments)
+                .output()
+                .expect("run mountvol");
+            assert!(output.status.success(), "{arguments:?}: {output:?}");
+            String::from_utf8_lossy(&output.stdout).trim().to_owned()
+        };
+        let volume = mountvol(&[drive.as_ref(), "/L".as_ref()]);
+        let by_hand = |target: &str| {
+            fast_io::test_mounts::mount_by_hand(&sub, target).expect("mount");
+        };
+        match self {
+            Self::Real => {
+                mountvol(&[sub.as_os_str(), volume.as_ref()]);
+                drive.into()
+            }
+            Self::Volume => {
+                by_hand(&volume);
+                drive.into()
+            }
+            Self::Folder => {
+                by_hand(&format!("{volume}{}", names.as_path().display()));
+                outside
+            }
+        }
+    }
+}
+
+/// Runs one row with a mounted `dest/sub`. `source` is the file to copy; `NAME`
+/// in it becomes a name that is not used elsewhere on the drive. Returns what is
+/// wrong with it, if anything: `code` is the exit code, and `arrives` tells
+/// whether the file has to be behind the mount.
+fn mounted_row(
+    mount: Mount,
+    source: &str,
+    args: &[&str],
+    code: i32,
+    arrives: bool,
+) -> Option<String> {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    let name = root.file_name().expect("name").to_string_lossy();
+    let name = format!("oc-rsync-{name}");
+    write(&root.join(source.replace("NAME", &name)), "n");
+    write(&root.join("outside").join("old"), "o");
+    let behind = mount.make(root);
+
+    let output = run(root, args);
+
+    let arrived = behind.join(&name).exists();
+    if arrived {
+        fs::remove_file(behind.join(&name)).expect("clear the drive");
+    }
+    let kept = fs::symlink_metadata(root.join("dest").join("sub"));
+    let kept = kept.is_ok_and(|found| found.is_symlink());
+    let old = root.join("outside").join("old").exists();
+    let deletes_inside = arrives && args.contains(&"--delete");
+    let right = kept
+        && arrived == arrives
+        && old != deletes_inside
+        && output.status.code() == Some(code);
+    (!right).then(|| {
+        format!(
+            "{mount:?} {source} {args:?}: mounted {kept}, arrived {arrived}, old {old}, {output:?}"
+        )
+    })
+}
+
+/// A copy neither enters a mounted folder below the destination nor removes it,
+/// for a directory or a file of that name and for none. Any user can make such a
+/// folder, so entering it could lead an administrator's copy to another volume.
+/// Without the mount the files would land on the wrong volume with exit 0.
+///
+/// That is stricter than rsync, which enters it. The rows of a junction are in
+/// the tests above.
 #[test]
-fn a_mounted_folder_is_not_replaced() {
-    let rows: [(&str, &[&str]); 5] = [
-        ("src/sub/n", &["-r"]),
-        ("src/sub/n", &["-rlt", "--delete"]),
-        ("src/sub/n", &["-rb"]),
+fn a_mounted_folder_is_neither_entered_nor_removed() {
+    let whole: [&str; 2] = ["src/", "dest/"];
+    let rows: [(&str, &[&str]); 6] = [
+        ("src/sub/NAME", &["-r"]),
+        ("src/sub/NAME", &["-rK"]),
+        ("src/sub/NAME", &["-rltK"]),
+        ("src/sub/NAME", &["-rb"]),
+        ("src/sub/NAME", &["-r", "--force"]),
         ("src/sub", &["-r"]),
-        ("src/other", &["-r", "--delete"]),
     ];
     let mut wrong = Vec::new();
-    for (source, options) in rows {
-        let temp = tempfile::tempdir().expect("tempdir");
-        write(&temp.path().join(source), "n");
-        mount(temp.path());
-
-        let output = run(temp.path(), &[options, &["src/", "dest/"]].concat());
-
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let sub = fs::symlink_metadata(temp.path().join("dest").join("sub"));
-        let mounted = sub.is_ok_and(|found| found.is_symlink());
-        let reported = stderr.contains("Device or resource busy (16)");
-        if !mounted || !reported || output.status.code() != Some(23) {
-            wrong.push(format!(
-                "{source} {options:?}: mounted {mounted}, {output:?}"
-            ));
+    for mount in MOUNTS {
+        for (source, options) in rows {
+            let args = [options, &whole].concat();
+            wrong.extend(mounted_row(mount, source, &args, 23, false));
         }
+        for options in ["-rR", "-rRK"] {
+            let args = [options, "src/./sub", "dest/"];
+            wrong.extend(mounted_row(mount, "src/sub/NAME", &args, 23, false));
+        }
+    }
+    for source in ["src/sub/NAME", "src/sub", "src/other"] {
+        for options in [
+            &["-r", "--delete"][..],
+            &["-rK", "--delete"],
+            &["-r", "--delete-delay"],
+            &["-r", "--delete", "--force"],
+            &["-r", "--delete", "--backup"],
+        ] {
+            let args = [options, &whole].concat();
+            wrong.extend(mounted_row(Mount::Folder, source, &args, 23, false));
+        }
+    }
+    report(wrong);
+}
+
+/// `--insecure-links` enters it as rsync does, also without `--keep-dirlinks`,
+/// and still does not remove it.
+#[test]
+fn a_mounted_folder_is_entered_with_insecure_links() {
+    let mut wrong = Vec::new();
+    for options in ["-r", "-rK"] {
+        for mount in MOUNTS {
+            let args = [options, "--insecure-links", "src/", "dest/"];
+            wrong.extend(mounted_row(mount, "src/sub/NAME", &args, 0, true));
+        }
+        let args = [options, "--insecure-links", "--delete", "src/", "dest/"];
+        wrong.extend(mounted_row(Mount::Folder, "src/sub/NAME", &args, 0, true));
+        wrong.extend(mounted_row(Mount::Folder, "src/other", &args, 23, false));
     }
     report(wrong);
 }

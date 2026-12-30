@@ -251,6 +251,10 @@ pub mod temp_file_strategy;
 /// enable from `[dev-dependencies]` alone (`tools/ci/test_seam_gate.py`).
 #[cfg(all(unix, any(test, feature = "test-seams")))]
 pub mod test_seams;
+/// Test-only: a Windows mount point made by hand; gated like `test_seams`.
+#[cfg(all(windows, any(test, feature = "test-seams")))]
+#[path = "win_test_mounts.rs"]
+pub mod test_mounts;
 /// Core traits for file I/O abstraction.
 pub mod traits;
 /// Non-blocking transfer transports with a readiness wait (upstream perform_io's poll).

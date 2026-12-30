@@ -196,6 +196,10 @@ checksums = { path = "crates/checksums" }
 protocol = { path = "crates/protocol" }
 test-support = { path = "crates/test-support", features = ["daemon"] }
 
+[target.'cfg(windows)'.dev-dependencies]
+# Mount points made by hand (`fast_io::test_mounts`).
+fast_io = { path = "crates/fast_io", default-features = false, features = ["test-seams"] }
+
 [target.'cfg(unix)'.dev-dependencies]
 nix = { workspace = true, features = ["event", "fs", "inotify", "poll"] }
 xattr = { workspace = true }

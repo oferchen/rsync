@@ -32,7 +32,7 @@ use std::path::Path;
 
 use crate::EntryMetadata;
 #[cfg(windows)]
-use crate::win_held_dir::{LastName, Outside, open_entry};
+use crate::win_held_dir::{LastName, Outside, ParentLink, open_entry};
 
 /// Checks that `path` is an entry of the destination that no link on the way to
 /// it leads out of.
@@ -95,12 +95,9 @@ pub fn remove_secure(path: &Path, what: Removal) -> io::Result<()> {
 #[cfg(windows)]
 fn remove(path: &Path, what: Removal, outside: Outside) -> io::Result<()> {
     use crate::win_at::{self, Kind};
-    let Some((parent, name)) = crate::win_held_dir::entry(path, outside)? else {
-        return match what {
-            Removal::File => std::fs::remove_file(path),
-            Removal::Directory => std::fs::remove_dir(path),
-            Removal::Tree => std::fs::remove_dir_all(path),
-        };
+    let (parent, name) = match crate::win_held_dir::entry(path, outside)? {
+        Some(held) => held,
+        None => crate::win_held_dir::place(path, ParentLink::Followed)?,
     };
     if what != Removal::File {
         crate::win_held_dir::release_linked();
@@ -109,6 +106,27 @@ fn remove(path: &Path, what: Removal, outside: Outside) -> io::Result<()> {
         Removal::File => win_at::remove(&parent, &name, Kind::NotDirectory),
         Removal::Directory => win_at::remove(&parent, &name, Kind::Directory),
         Removal::Tree => win_at::remove_tree(&parent, name),
+    }
+}
+
+/// Whether `path`, an entry of the destination, is a folder where a volume is
+/// mounted and `--insecure-links` lets the copy enter it. It counts as a
+/// directory then, as for rsync, also without `--keep-dirlinks`.
+///
+/// Always `false` off Windows, where a mount point is a directory by itself.
+#[must_use]
+pub fn enters_mounted_folder(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        crate::confinement::session_optout_allowed()
+            && open_entry(path, 0, LastName::Itself, Outside::Allowed)
+                .and_then(|entry| crate::win_at::is_mounted(&entry, &entry.metadata()?))
+                .unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
     }
 }
 

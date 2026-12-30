@@ -191,15 +191,6 @@ pub(crate) fn make_junction(directory: &std::fs::File, target: &Path) -> io::Res
     set_reparse_data(directory, IO_REPARSE_TAG_MOUNT_POINT, None, &stored, shown)
 }
 
-/// Turns the open, empty `directory` into a mount point of `volume`, given as
-/// `\\?\Volume{GUID}\` with or without a folder behind it.
-#[cfg(all(windows, test))]
-pub(crate) fn make_mount_point(directory: &std::fs::File, volume: &str) -> io::Result<()> {
-    let stored = nt_form(Path::new(volume));
-    let tag = crate::reparse_point::IO_REPARSE_TAG_MOUNT_POINT;
-    set_reparse_data(directory, tag, None, &stored, &[])
-}
-
 /// Turns the open, empty `entry`, a file or a directory, into a symbolic link
 /// with the text `target`, as `CreateSymbolicLinkW` stores it.
 ///
@@ -231,7 +222,7 @@ pub(crate) fn make_symlink(entry: &std::fs::File, target: &Path) -> io::Result<(
 
 /// The full path `path` as reparse data stores it.
 #[cfg(windows)]
-fn nt_form(path: &Path) -> Vec<u16> {
+pub(crate) fn nt_form(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
 
     const SEP: u16 = b'\\' as u16;
@@ -256,7 +247,7 @@ fn nt_form(path: &Path) -> Vec<u16> {
 /// and no NUL, a junction the stored one first and a NUL after each.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-fn set_reparse_data(
+pub(crate) fn set_reparse_data(
     entry: &std::fs::File,
     tag: u32,
     flags: Option<u32>,

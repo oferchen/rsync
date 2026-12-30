@@ -9,9 +9,12 @@
 //! Each directory is looked up by itself. A relative symlink is followed while
 //! it stays below the destination. An absolute target, a target from the root
 //! of the drive, a junction, a rise above the destination and too many links
-//! are refused, so nothing behind such a link is read, written or deleted. A
-//! mounted folder is a directory for Cygwin, so rsync enters it
-//! (winsup/cygwin/path.cc:2638-2644).
+//! are refused, so nothing behind such a link is read, written or deleted.
+//!
+//! So is a mounted folder. rsync enters it, because it is a directory for
+//! Cygwin. But any user who may write to an empty directory can turn it into one
+//! that leads to another volume, and it looks like one that an administrator
+//! mounted. `--insecure-links` lifts this as well.
 //!
 //! # Upstream Reference
 //!
@@ -22,7 +25,6 @@
 //! - `rsync-3.5.2/syscall.c:3178-3189` `ds_walk_path()` - a link's target.
 
 use std::borrow::Cow;
-use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::windows::fs::OpenOptionsExt;
@@ -261,12 +263,11 @@ pub(crate) fn open_entry(
             return Ok(found);
         }
         match target_of(&found)? {
-            LinkTarget::Volume(name) => return by_path(&volume_path(&name)),
             LinkTarget::Relative(target) => {
                 relative.pop();
                 relative.push(target);
             }
-            LinkTarget::OnVolume | LinkTarget::Other => break,
+            LinkTarget::Mounted | LinkTarget::Other => break,
         }
     }
     Err(refused())
@@ -446,14 +447,11 @@ fn descend(anchor: &Arc<File>, wanted: Vec<Step>) -> io::Result<Option<(Arc<File
         if found.is_symlink() {
             linked = true;
             match target_of(&entry)? {
-                // The volume is opened by its own name, so a folder that is
-                // changed after its data was read cannot choose another place.
-                LinkTarget::Volume(name) => opened.push(Arc::new(open_place(&volume_path(&name))?)),
                 LinkTarget::Relative(target) if links < MAX_LINKS => {
                     links += 1;
                     pending.extend(steps(&target)?.into_iter().rev());
                 }
-                LinkTarget::Relative(_) | LinkTarget::OnVolume | LinkTarget::Other => {
+                LinkTarget::Relative(_) | LinkTarget::Mounted | LinkTarget::Other => {
                     return Err(refused());
                 }
             }
@@ -467,12 +465,6 @@ fn descend(anchor: &Arc<File>, wanted: Vec<Step>) -> io::Result<Option<(Arc<File
     }
     let found = opened.pop().unwrap_or_else(|| Arc::clone(anchor));
     Ok(Some((found, linked)))
-}
-
-/// `\??\Volume{GUID}\` as a path that Win32 opens: `\\?\Volume{GUID}\`.
-fn volume_path(stored: &OsStr) -> PathBuf {
-    let text = stored.to_string_lossy();
-    PathBuf::from(format!(r"\\?\{}", text.trim_start_matches(r"\??\")))
 }
 
 #[cfg(test)]

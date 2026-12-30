@@ -1,4 +1,5 @@
 use super::*;
+use std::ffi::OsStr;
 use std::fs;
 use std::os::windows::fs::symlink_dir;
 
@@ -250,15 +251,15 @@ fn removing_a_directory_lets_go_below_it() {
     fs::rename(root.join("a"), root.join("c")).expect("nothing below is held");
 }
 
-/// The present state, not a decision: a folder that holds the name of a volume
-/// is entered, whoever made it. Whether a junction that a user forged can be
-/// told from a mounted folder is still open.
+/// A folder where a volume is mounted leads out of the destination like a
+/// junction, and any user can make one. `--insecure-links` enters it. The two
+/// mounts lead to `outside`: one by a folder of the volume, one from its root.
 #[test]
-fn a_folder_with_the_name_of_a_volume_is_entered_today() {
-    use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_WRITE;
+fn a_mounted_folder_is_entered_only_with_the_opt_out() {
+    use crate::destination_at::enters_mounted_folder;
     let (temp, root) = entered();
-    let full = std::path::absolute(temp.path()).expect("full path");
-    let mut names = full.components();
+    let outside = std::path::absolute(temp.path().join("outside")).expect("full path");
+    let mut names = outside.components();
     let drive = names.next().expect("drive").as_os_str().to_owned();
     names.next();
     let shown = std::process::Command::new("mountvol")
@@ -267,17 +268,33 @@ fn a_folder_with_the_name_of_a_volume_is_entered_today() {
         .output()
         .expect("run mountvol");
     let volume = String::from_utf8_lossy(&shown.stdout).trim().to_owned();
-    assert!(volume.starts_with(r"\\?\Volume{"), "{shown:?}");
-    fs::create_dir(root.join("mnt")).expect("mnt");
-    let above = open_place(&root).expect("root");
-    let name = Leaf::new(OsStr::new("mnt")).expect("mnt");
-    let folder = win_at::open(&above, &name, FILE_GENERIC_WRITE).expect("open");
-    crate::win_symlink::make_mount_point(&folder, &volume).expect("mount");
-    let target = target_of(&folder).expect("target");
-    assert!(matches!(target, LinkTarget::Volume(_)), "{target:?}");
-    let inside = Path::new("mnt").join(names.as_path()).join("made");
-    create_in(inside.to_str().expect("text")).expect("create on the volume");
-    assert!(temp.path().join("made").exists());
+    let folder = format!("{volume}{}", names.as_path().display());
+    for (name, volume) in [("volume", &volume), ("folder", &folder)] {
+        fs::create_dir(root.join(name)).expect(name);
+        crate::test_mounts::mount_by_hand(&root.join(name), volume).expect(name);
+    }
+    let through = [
+        root.join("volume").join(names.as_path()).join("one"),
+        root.join("folder").join("two"),
+    ];
+
+    for path in &through {
+        let error = crate::entry_fs::create_new(path).expect_err("not entered");
+        assert!(crate::is_symlink_refusal(&error), "{path:?}: {error}");
+        let error = open_entry(path, 0, LastName::Followed, Outside::Refused).expect_err("stat");
+        assert!(crate::is_symlink_refusal(&error), "{path:?}: {error}");
+    }
+    assert!(!enters_mounted_folder(&root.join("volume")));
+
+    install_local_session(LocalInsecureLinks::from_local_flag(true), None);
+    for (path, name) in through.iter().zip(["one", "two"]) {
+        crate::entry_fs::create_new(path).expect(name);
+        assert!(outside.join(name).exists(), "{name}");
+    }
+    for name in ["volume", "folder"] {
+        assert!(enters_mounted_folder(&root.join(name)), "{name}");
+    }
+    assert!(!enters_mounted_folder(&root.join("a")));
 }
 
 /// The parent of a directory that was reached through a link is the parent of

@@ -99,7 +99,10 @@ pub(super) fn check_destination_state(
     // lstat (flist.c:520-524 link_stat()), so a dangling dirlink is replaced.
     let directory = if file_type.is_dir() {
         Some(existing.clone())
-    } else if file_type.is_symlink() && context.keep_dirlinks_enabled() {
+    } else if file_type.is_symlink()
+        && (context.keep_dirlinks_enabled()
+            || fast_io::destination_at::enters_mounted_folder(destination))
+    {
         fast_io::destination_at::metadata_secure(destination)
             .ok()
             .filter(fast_io::EntryMetadata::is_dir)

@@ -4,7 +4,7 @@
 //! No upstream counterpart: upstream rsync runs under Cygwin on Windows and
 //! never reads reparse data itself.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::windows::ffi::OsStringExt;
@@ -92,12 +92,10 @@ pub(crate) const SYMLINK_FLAG_RELATIVE: u32 = 1;
 pub enum LinkTarget {
     /// A symlink whose target is relative to its own directory.
     Relative(PathBuf),
-    /// The root of a volume, by its stored name: a mounted folder. A junction made by hand to the
-    /// root of a volume carries the same data and cannot be told apart.
-    Volume(OsString),
-    /// A folder on a volume that is named like a mounted one. No Windows tool
-    /// makes it; Cygwin takes it for a mounted folder too.
-    OnVolume,
+    /// A volume, or a folder on one, by the name of the volume: a mounted
+    /// folder. One that a user made by hand carries the same data as one that
+    /// an administrator mounted and cannot be told apart.
+    Mounted,
     /// Any other target: absolute, from the root of the drive, a junction, or
     /// data this crate does not know.
     Other,
@@ -140,31 +138,26 @@ fn parse_link_target(data: &[u8]) -> LinkTarget {
                 .filter(|target| !target.has_root())
                 .map(LinkTarget::Relative)
         }
-        Some(IO_REPARSE_TAG_MOUNT_POINT) => name(16).and_then(on_volume),
+        Some(IO_REPARSE_TAG_MOUNT_POINT) => name(16)
+            .filter(|target| names_volume(target))
+            .map(|_| LinkTarget::Mounted),
         _ => None,
     };
     target.unwrap_or(LinkTarget::Other)
 }
 
-/// What the stored name `target` of a mount point means when it starts with
-/// `\??\Volume{`: exactly `\??\Volume{GUID}\` is what Windows stores for a
-/// mounted folder.
+/// Whether the stored name `target` of a mount point starts with
+/// `\??\Volume{`, as Windows stores a mounted folder. The name of a junction
+/// starts with a drive or a share.
 ///
-/// Cygwin tests only the start (`check_reparse_point_target()` in
-/// `winsup/cygwin/path.cc`, 3.6.12) and enters both kinds.
-fn on_volume(target: OsString) -> Option<LinkTarget> {
+/// Cygwin makes the same distinction (`check_reparse_point_target()` in
+/// `winsup/cygwin/path.cc`, 3.6.12).
+fn names_volume(target: &OsStr) -> bool {
     const PREFIX: &str = r"\??\Volume{";
-    const GUID_LEN: usize = 36;
-    let text = target.to_str()?;
-    if !text.get(..PREFIX.len())?.eq_ignore_ascii_case(PREFIX) {
-        return None;
-    }
-    let is_root = text.get(PREFIX.len() + GUID_LEN..) == Some(r"}\");
-    Some(if is_root {
-        LinkTarget::Volume(target)
-    } else {
-        LinkTarget::OnVolume
-    })
+    target
+        .to_str()
+        .and_then(|target| target.get(..PREFIX.len()))
+        .is_some_and(|start| start.eq_ignore_ascii_case(PREFIX))
 }
 
 #[cfg(test)]
@@ -200,8 +193,8 @@ mod tests {
             (symlink(1, ""), LinkTarget::Other),
             (symlink(0, r"\??\C:\a"), LinkTarget::Other),
             (symlink(0, VOLUME), LinkTarget::Other),
-            (mount(VOLUME), LinkTarget::Volume(VOLUME.into())),
-            (mount(&folder), LinkTarget::OnVolume),
+            (mount(VOLUME), LinkTarget::Mounted),
+            (mount(&folder), LinkTarget::Mounted),
             (mount(r"\??\C:\a"), LinkTarget::Other),
             (data(0xA000_001D, None, "a"), LinkTarget::Other),
             (Vec::new(), LinkTarget::Other),
