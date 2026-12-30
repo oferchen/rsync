@@ -95,6 +95,22 @@ pub(in crate::receiver) fn is_mounted_folder(path: &std::path::Path) -> std::io:
     }
 }
 
+/// Refuses to remove or move the destination entry `path` when a volume is
+/// mounted there: the mount would be gone from its place.
+///
+/// # Errors
+///
+/// `ERROR_BUSY`, as `EBUSY` of `rmdir(2)` and `rename(2)` on a mount point, or
+/// the error of [`is_mounted_folder`].
+#[cfg(windows)]
+fn refuse_mounted_folder(path: &std::path::Path) -> std::io::Result<()> {
+    const ERROR_BUSY: i32 = 170;
+    if is_mounted_folder(path)? {
+        return Err(std::io::Error::from_raw_os_error(ERROR_BUSY));
+    }
+    Ok(())
+}
+
 /// Chmod the destination entry `path` through the sandbox (upstream:
 /// syscall.c `do_chmod_at()`), on the path when it lies outside `dest_dir`.
 #[cfg(unix)]

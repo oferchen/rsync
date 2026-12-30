@@ -31,18 +31,15 @@ fn output(command: &mut Command) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
-/// Mounts the directory `target` at the new `folder` by the name of its
-/// volume, as any user can do it.
+/// Mounts the directory `target` at the new `folder` by the name of its volume,
+/// as any user can do it. A mount of a whole volume starts with the same name,
+/// and that name is all that the program looks at.
 fn mount(folder: &Path, target: &Path) {
     let target = std::path::absolute(target).expect("full path");
     let mut names = target.components();
     let drive = names.next().expect("drive").as_os_str().to_string_lossy();
     names.next();
-    let volume = output(
-        Command::new("mountvol")
-            .arg(format!(r"{drive}\"))
-            .arg("/L"),
-    );
+    let volume = output(Command::new("mountvol").arg(format!(r"{drive}\")).arg("/L"));
     let by_volume = format!("{volume}{}", names.as_path().display());
     output(
         Command::new("cmd")
@@ -51,14 +48,16 @@ fn mount(folder: &Path, target: &Path) {
             .arg(by_volume),
     );
     assert!(is_mounted(folder), "{folder:?} is a mounted folder");
-    assert!(folder.join("old").exists(), "it leads to the test directory");
+    assert!(
+        folder.join("old").exists(),
+        "it leads to the test directory"
+    );
 }
 
 /// Whether `folder` still holds the name of a volume. The name of an ordinary
 /// junction starts with a drive.
 fn is_mounted(folder: &Path) -> bool {
-    fs::read_link(folder)
-        .is_ok_and(|target| target.to_string_lossy().starts_with(r"\\?\Volume{"))
+    fs::read_link(folder).is_ok_and(|target| target.to_string_lossy().starts_with(r"\\?\Volume{"))
 }
 
 /// `src` with one file, and `dest` with extra entries: a mounted folder two
@@ -100,7 +99,7 @@ fn copy(root: &Path, pull: bool, options: &[&str]) -> Deadlined {
 }
 
 #[test]
-fn a_mounted_folder_in_a_deleted_directory_stays_mounted() {
+fn a_folder_mounted_by_hand_in_a_deleted_directory_stays_mounted() {
     let mut wrong = Vec::new();
     for pull in [false, true] {
         for options in [
@@ -123,16 +122,20 @@ fn a_mounted_folder_in_a_deleted_directory_stays_mounted() {
             };
             let gone = root.join("dest").join("gone");
             let mounted = mounts.iter().all(|folder| is_mounted(folder));
+            let stderr = String::from_utf8_lossy(&stderr);
+            let reported = ["gone/sub/m", "top"].iter().all(|name| {
+                stderr.contains(&format!("({name}) failed: Device or resource busy (16)"))
+            });
             let left = ["f", "sub/f", "empty"].map(|name| gone.join(name).exists());
             for (what, right) in [
                 ("exit 23", status.code() == Some(23)),
                 ("both are still mounted", mounted),
+                ("both are reported as busy", reported),
                 ("outside is untouched", root.join("outside/old").exists()),
                 ("the file is copied", root.join("dest/kept").exists()),
                 ("the other entries are deleted", left == [false; 3]),
             ] {
                 if !right {
-                    let stderr = String::from_utf8_lossy(&stderr);
                     wrong.push(format!("{row}: not so: {what}; {status:?}\n{stderr}"));
                 }
             }

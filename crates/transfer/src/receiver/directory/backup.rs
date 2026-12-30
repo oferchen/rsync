@@ -269,14 +269,10 @@ fn rename_existing(existing: &Path, backup_path: &Path) -> io::Result<()> {
     fast_io::operator_rename_confined(existing, backup_path, true)
 }
 
-/// A folder where a volume is mounted is not moved: the mount would be gone
-/// from its place. The error is that of `rename(2)` on a mount point, `EBUSY`.
+/// A folder where a volume is mounted is not moved.
 #[cfg(windows)]
 fn rename_existing(existing: &Path, backup_path: &Path) -> io::Result<()> {
-    const ERROR_BUSY: i32 = 170;
-    if super::is_mounted_folder(existing)? {
-        return Err(io::Error::from_raw_os_error(ERROR_BUSY));
-    }
+    super::refuse_mounted_folder(existing)?;
     fs::rename(existing, backup_path)
 }
 
@@ -725,7 +721,14 @@ pub(in crate::receiver::directory) fn remove_file_victim(
     {
         let _ = (backup, backup_dir, suffix, dest_dir, metadata_opts);
     }
-    std::fs::remove_file(existing).map_err(|error| DeleteFailure::new(DeleteStep::Unlink, error))
+    std::fs::remove_file(existing).map_err(|error| {
+        // Windows denies access to a mounted folder here; name the reason.
+        #[cfg(windows)]
+        let error = super::refuse_mounted_folder(existing)
+            .err()
+            .unwrap_or(error);
+        DeleteFailure::new(DeleteStep::Unlink, error)
+    })
 }
 
 impl ReceiverContext {
