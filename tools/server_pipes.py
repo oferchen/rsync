@@ -19,7 +19,8 @@ mute    there is no client, and the server never gets a byte
 slow1   after 1 MB the client takes 1 KiB a second for 20 seconds, then the rest
 slow2   the same with 2 KiB a second
 start1  1 KiB a second from the first byte on for 20 seconds, then the rest
-drop1   like slow1, but after 5 MB
+drop1   like slow1, but after 5 MB. A server on Windows gives up: it has gone over
+        to whole buffers, and one of them takes longer than the timeout.
 
 check: each kind of pipe with a small Python program as the server, to find a
 fault of this script before the long build.
