@@ -18,11 +18,14 @@ full    after 1 MB nothing more is read from the server, and nothing sent to it
 mute    there is no client, and the server never gets a byte
 slow1   after 1 MB the client takes 1 KiB a second for 20 seconds, then the rest
 slow2   the same with 2 KiB a second
+start1  1 KiB a second from the first byte on for 20 seconds, then the rest
+drop1   like slow1, but after 5 MB
 
 check: each kind of pipe with a small Python program as the server, to find a
 fault of this script before the long build.
 
-speed: CLIENT copies from and to each program. With `64k` the server gets the
+speed: CLIENT copies from and to each program, without and with --timeout=60 for
+the server. "reads" says in how many pieces the relay got the server's bytes. With `64k` the server gets the
 client's own pipes. With `4k` a Python program passes everything on, which costs
 the same for each server, so the difference in seconds says more than the ratio.
 """
@@ -54,6 +57,7 @@ LIMIT = 30
 SIZE = 8_000_000
 STOP_AT = 1_000_000
 SLOW_SECONDS = 20
+SLOW_FROM = {"slow1": STOP_AT, "slow2": STOP_AT, "start1": 0, "drop1": 5 * STOP_AT}
 PIPES = {"4k": (4096, True), "64k": (65536, False)}
 ONE_PIPE = {"one4k": PIPES["4k"], "one64k": PIPES["64k"]} if WINDOWS else {}
 # PIPE_ACCESS_OUTBOUND of winbase.h. The module _winapi has only the other two.
@@ -228,8 +232,12 @@ def direct_shell(kind):
         os.close(to_server)
 
     threading.Thread(target=feed, daemon=True).start()
+    reads = total = 0
     while data := os.read(from_server, 65536):
+        reads += 1
+        total += len(data)
         write_all(1, data)
+    print(f"reads | {reads} | {total / max(reads, 1):.0f} bytes each", file=sys.stderr, flush=True)
     os._exit(server.wait())
 
 
@@ -297,7 +305,7 @@ class Cell:
         slow_until = None
         with contextlib.suppress(OSError):
             while not (self.stopped.is_set() and self.mode == "full"):
-                slow = self.mode.startswith("slow") and passed >= STOP_AT
+                slow = self.mode in SLOW_FROM and passed >= SLOW_FROM[self.mode]
                 if slow and slow_until is None:
                     slow_until = time.monotonic() + SLOW_SECONDS
                 slow = slow and time.monotonic() < slow_until
@@ -422,9 +430,9 @@ def rows(programs):
     broken = False
     for name, program in programs:
         for kind in [*PIPES, *ONE_PIPE]:
-            for route, modes in (("pull", ("none", "full", "mute", "slow1", "slow2")), ("push", ("none", "mute"))):
+            for route, modes in (("pull", ("none", "full", "mute", *SLOW_FROM)), ("push", ("none", "mute"))):
                 for mode in modes:
-                    if kind in ONE_PIPE and mode.startswith("slow"):
+                    if kind in ONE_PIPE and mode in SLOW_FROM:
                         continue
                     try:
                         text, right = Cell(program, kind, route, mode).run()
@@ -513,17 +521,17 @@ def speed(client, programs):
         # Every run writes the same files again, so that the disk does not fill up.
         options = ["-rI", "-W", *(["--inplace"] if tree.name == "big" else [])]
         for kind in PIPES:
-            for route in ("pull", "push"):
-                copy = root / f"{tree.name}-{kind}-{route}"
+            for route, limit in itertools.product(("pull", "push"), ("", "-M--timeout=60")):
+                copy = root / f"{tree.name}-{kind}-{route}{limit}"
                 seconds = {name: [] for name, _ in programs}
                 # The first round makes the files and does not count.
-                for turn in range(MANY.get((tree.name, kind, route), ROUNDS) + 1):
+                for turn in range(MANY.get((tree.name, kind, route + limit), ROUNDS) + 1):
                     for name, program in programs if turn % 2 else programs[::-1]:
                         source, target = f"{tree.name}/", f"{copy.name}/"
                         operands = [f"host:{source}", target] if route == "pull" else [source, f"host:{target}"]
-                        command = [client, *options, "-e", shell_command("shell", kind), f"--rsync-path={program}"]
+                        command = [client, *options, *filter(None, [limit]), "-e", shell_command("shell", kind), f"--rsync-path={program}"]
                         took = run_round([*command, *operands], root, SLOW_ROUND[tree.name])
-                        print(f"round {turn} | {tree.name} | {kind} | {route} | {name} | {took:.2f} s", flush=True)
+                        print(f"round {turn} | {tree.name} | {kind} | {route} {limit} | {name} | {took:.2f} s", flush=True)
                         if turn:
                             seconds[name].append(took)
                 same = digest(copy) == digest(tree)
@@ -532,7 +540,7 @@ def speed(client, programs):
                 first, last = (medians[programs[index][0]] for index in (0, -1))
                 times = " | ".join(f"{name} {' '.join(f'{t:.2f}' for t in taken)}" for name, taken in seconds.items())
                 print(
-                    f"speed | {tree.name} | {kind} | {route} | same {same} | {first:.2f} s to {last:.2f} s,"
+                    f"speed | {tree.name} | {kind} | {route} {limit} | same {same} | {first:.2f} s to {last:.2f} s,"
                     f" ratio {last / first:.3f}, {last - first:+.2f} s | {times}",
                     flush=True,
                 )
