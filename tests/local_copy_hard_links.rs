@@ -6,7 +6,7 @@
 //! number is not part of the metadata there.
 
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, SystemTime};
@@ -60,10 +60,28 @@ fn write_dated(path: &Path, data: &[u8], seconds: u64) {
     file.set_modified(time).expect("set the time");
 }
 
-/// Volume and file number: equal for two names of one file.
-fn identity(path: &Path) -> (u64, u64) {
-    let found = fast_io::same_fs::file_identity(path).expect("file identity");
-    (found.volume_id, found.file_index)
+/// Whether all `names` in `directory` exist and are one file.
+fn are_one_file(directory: &Path, names: &[&str]) -> bool {
+    let identities: Option<Vec<_>> = names
+        .iter()
+        .map(|name| fast_io::same_fs::file_identity(&directory.join(name)))
+        .map(|found| found.map(|found| (found.volume_id, found.file_index)))
+        .collect();
+    identities.is_some_and(|found| found.windows(2).all(|pair| pair[0] == pair[1]))
+}
+
+/// The `names` in `directory` that do not hold the new data, each with what is
+/// there instead. A missing file is one of the results, so every row is run.
+fn not_copied(directory: &Path, names: &[&str]) -> Vec<String> {
+    names
+        .iter()
+        .filter_map(|name| match fs::read(directory.join(name)) {
+            Ok(data) if data == NEW => None,
+            Ok(data) => Some(format!("{name}: {}", String::from_utf8_lossy(&data))),
+            Err(error) if error.kind() == ErrorKind::NotFound => Some(format!("{name}: missing")),
+            Err(error) => Some(format!("{name}: {error}")),
+        })
+        .collect()
 }
 
 /// The contents are checked for each name: a name that is linked to the replaced
@@ -99,18 +117,13 @@ fn the_names_of_one_file_stay_together() {
             let Deadlined::Finished { status, stderr, .. } = finished else {
                 panic!("the copy stalled: {command:?}");
             };
-            let names = NAMES.map(|name| root.join("dest").join(name));
-            let stale: Vec<_> = names
-                .iter()
-                .filter(|name| fs::read(name).expect("read copy") != NEW)
-                .filter_map(|name| name.file_name())
-                .collect();
-            let first = identity(&names[0]);
-            let one = names.iter().all(|name| identity(name) == first);
-            if !(status.success() && one && stale.is_empty()) {
+            let one = are_one_file(&root.join("dest"), &NAMES);
+            let not_copied = not_copied(&root.join("dest"), &NAMES);
+            if !(status.success() && one && not_copied.is_empty()) {
                 let stderr = String::from_utf8_lossy(&stderr);
                 wrong.push(format!(
-                    "{old:?}, {option}: one file {one}, old data in {stale:?}, {status}\n{stderr}"
+                    "{old:?}, {option}: one file {one}, not copied {not_copied:?}, \
+                     {status}\n{stderr}"
                 ));
             }
         }
@@ -152,17 +165,16 @@ fn a_kept_name_leaves_its_group() {
             let Deadlined::Finished { status, stderr, .. } = finished else {
                 panic!("the copy stalled: {command:?}");
             };
-            let read = |name: &str| fs::read(root.join("dest").join(name)).expect("read copy");
+            let dest = root.join("dest");
             let others: Vec<_> = NAMES.into_iter().filter(|name| *name != kept).collect();
-            let is_kept = read(kept) == b"mine";
-            let copied = others.iter().all(|name| read(name) == NEW);
-            let one = identity(&root.join("dest").join(others[0]))
-                == identity(&root.join("dest").join(others[1]));
-            if !(status.success() && is_kept && copied && one) {
+            let is_kept = fs::read(dest.join(kept)).is_ok_and(|data| data == b"mine");
+            let one = are_one_file(&dest, &others);
+            let not_copied = not_copied(&dest, &others);
+            if !(status.success() && is_kept && one && not_copied.is_empty()) {
                 let stderr = String::from_utf8_lossy(&stderr);
                 wrong.push(format!(
-                    "{option}, {kept} exists: kept {is_kept}, others copied {copied}, \
-                     one file {one}, {status}\n{stderr}"
+                    "{option}, {kept} exists: kept {is_kept}, others one file {one}, \
+                     not copied {not_copied:?}, {status}\n{stderr}"
                 ));
             }
         }
