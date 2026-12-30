@@ -41,10 +41,12 @@ fn mount(folder: &Path, target: &Path) {
     names.next();
     let volume = output(Command::new("mountvol").arg(format!(r"{drive}\")).arg("/L"));
     let by_volume = format!("{volume}{}", names.as_path().display());
+    // mklink takes a name after `/` for a switch.
+    let link: PathBuf = folder.components().collect();
     output(
         Command::new("cmd")
             .args(["/D", "/C", "mklink", "/J"])
-            .arg(folder)
+            .arg(link)
             .arg(by_volume),
     );
     assert!(is_mounted(folder), "{folder:?} is a mounted folder");
