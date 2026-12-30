@@ -185,6 +185,5 @@ fn read_list_into(
     wire_data: &mut Vec<u8>,
     eol_nulls: bool,
 ) -> Result<(), StageError> {
-    protocol::forward_files_from(&mut list, wire_data, eol_nulls, None)
-        .map_err(StageError::Unread)
+    protocol::forward_files_from(&mut list, wire_data, eol_nulls, None).map_err(StageError::Unread)
 }

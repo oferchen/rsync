@@ -284,9 +284,7 @@ fn copy_without_a_peer(program: &Path, route: Route) -> (Option<i32>, String) {
     fs::write(&conf, "use chroot = no\n").expect("write conf");
 
     let mut command = Command::new(program);
-    command
-        .current_dir(root)
-        .args(["-r", "--files-from=list"]);
+    command.current_dir(root).args(["-r", "--files-from=list"]);
     if route != Route::DaemonPull {
         command.arg("-e").arg(&shell);
     }
