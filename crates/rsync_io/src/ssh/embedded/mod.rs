@@ -22,6 +22,8 @@ mod error;
 #[cfg(feature = "embedded-ssh")]
 mod handler;
 #[cfg(feature = "embedded-ssh")]
+mod inbound;
+#[cfg(feature = "embedded-ssh")]
 mod proxy;
 #[cfg(feature = "embedded-ssh")]
 mod resolve;
@@ -50,6 +52,8 @@ pub use connect::{
 pub use error::SshError;
 #[cfg(feature = "embedded-ssh")]
 pub use handler::SshClientHandler;
+#[cfg(feature = "embedded-ssh")]
+pub use inbound::{PUSH_UNREAD_LIMIT, UnreadInput};
 #[cfg(feature = "embedded-ssh")]
 pub use resolve::resolve_host;
 #[cfg(feature = "embedded-ssh")]

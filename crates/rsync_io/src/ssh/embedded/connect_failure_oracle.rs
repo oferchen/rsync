@@ -18,6 +18,7 @@ use russh::keys::{Algorithm, PrivateKey, PublicKey};
 
 use super::config::SshConfig;
 use super::connect::connect_and_exec;
+use super::inbound::UnreadInput;
 use super::types::StrictHostKeyChecking;
 
 /// Environment switch that turns a missing oracle `ssh` into a failure.
@@ -63,7 +64,7 @@ fn ssh_stderr(ssh: &Path, args: &[&str]) -> String {
 
 /// What the embedded transport reports for `config`; the connect must fail.
 fn oc_stderr(config: &SshConfig) -> String {
-    match connect_and_exec(config, "true", None) {
+    match connect_and_exec(config, "true", None, UnreadInput::Wait) {
         Ok(_) => panic!("the embedded connect must fail"),
         Err(error) => error.ssh_stderr(),
     }

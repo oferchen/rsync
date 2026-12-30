@@ -127,7 +127,9 @@ The man page, [`oc-rsync.1.md`](./oc-rsync.1.md), describes each one.
   client instead of running `ssh`. It reads `~/.ssh/config`. See
   [`ssh-transport.md`](./ssh-transport.md) and
   [`ssh-config-embedded.md`](./ssh-config-embedded.md). A `host:path` operand
-  still runs the remote shell, as rsync does.
+  still runs the remote shell, as rsync does. A push over `ssh://` keeps up to
+  256 MiB of what the server sends in memory until it is read; beyond that the
+  run ends with exit 12.
 - **QUIC.** A `quic://` operand, or `--quic`, reaches an oc-rsync daemon over
   QUIC. Only oc-rsync daemons listen on it. See
   [`quic-transport.md`](./quic-transport.md).

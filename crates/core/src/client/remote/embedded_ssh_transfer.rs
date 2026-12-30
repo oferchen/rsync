@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 use tracing::instrument;
 
 use engine::batch::BatchWriter;
-use rsync_io::ssh::embedded::SshConfig;
+use rsync_io::ssh::embedded::{PUSH_UNREAD_LIMIT, SshConfig, UnreadInput};
 
 use super::super::config::ClientConfig;
 #[allow(unused_imports)] // REASON: used in tests
@@ -375,10 +375,15 @@ fn run_transfer_over_embedded_ssh(
         Some(data)
     };
 
+    let unread_input = match server_config.role {
+        ServerRole::Generator => UnreadInput::KeepUpTo(PUSH_UNREAD_LIMIT),
+        ServerRole::Receiver => UnreadInput::Wait,
+    };
     let (reader, mut writer) = rsync_io::ssh::embedded::connect_and_exec(
         &ssh_config,
         &remote_command,
         stdin_data.as_deref(),
+        unread_input,
     )
     // upstream: ssh prints its own diagnostic and exits 255, and the client
     // then fails as over any remote shell that died before the protocol
@@ -467,6 +472,10 @@ fn run_transfer_over_embedded_ssh(
     drop(writer);
     let collected_events = itemize_sink.take_events();
     let mut channel_reader = reader.into_inner();
+    // A bridge that ended the connection itself knows the reason; the transfer
+    // only met a closed stream.
+    let transfer_result =
+        transfer_result.map_err(|error| channel_reader.limit_error().unwrap_or(error));
     let goodbye_outcome =
         channel_reader.wait_for_eof_with_timeout(rsync_io::ssh::embedded::SSH_GOODBYE_TIMEOUT);
     // upstream: main.c:220-248 wait_process_with_flush() reaps the ssh child;
