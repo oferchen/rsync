@@ -340,6 +340,11 @@ pub fn rerr_for_io_error(error: &io::Error) -> i32 {
     if crate::receiver::DestRootMkdirError::of(error).is_some() {
         return 11;
     }
+    // upstream: main.c get_local_name() - an existing destination that is not a
+    // directory ends the run with the refusal's own code.
+    if let Some(conflict) = engine::local_copy::DestinationConflict::of(error) {
+        return conflict.exit_code();
+    }
     // upstream: main.c:847-852 and :919-923 - a destination that cannot be
     // stat()ed for any reason but its absence, or whose parent cannot be
     // entered, is `exit_cleanup(RERR_FILESELECT)`.
@@ -400,6 +405,21 @@ pub fn rerr_for_io_error(error: &io::Error) -> i32 {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    /// upstream: main.c:835-846 exits RERR_FILESELECT, :866-869 RERR_SYNTAX.
+    #[test]
+    fn an_occupied_destination_exits_with_its_own_code() {
+        use engine::local_copy::DestinationConflict;
+        for (file_total, lone_directory, trailing_slash, code) in
+            [(2, false, true, 3), (1, true, true, 3), (1, false, true, 1)]
+        {
+            let conflict =
+                DestinationConflict::over_non_directory(file_total, lone_directory, trailing_slash)
+                    .expect("refused");
+            assert_eq!(rerr_for_io_error(&conflict.into()), code);
+        }
+        assert!(DestinationConflict::over_non_directory(1, false, false).is_none());
+    }
 
     #[test]
     fn categorize_disk_full_as_fatal() {

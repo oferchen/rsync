@@ -426,8 +426,8 @@ impl LocalCopyError {
             | LocalCopyErrorKind::BackupDirFailed
             | LocalCopyErrorKind::DestinationMkdirFailed { .. } => FILE_IO_EXIT_CODE,
             LocalCopyErrorKind::FilesFromBaseFailed { .. }
-            | LocalCopyErrorKind::DestinationEntryFailed { .. }
-            | LocalCopyErrorKind::DestinationConflict(_) => FILE_SELECT_EXIT_CODE,
+            | LocalCopyErrorKind::DestinationEntryFailed { .. } => FILE_SELECT_EXIT_CODE,
+            LocalCopyErrorKind::DestinationConflict(conflict) => conflict.exit_code(),
             LocalCopyErrorKind::PartialTransfer => INVALID_OPERAND_EXIT_CODE,
             LocalCopyErrorKind::Vanished => VANISHED_EXIT_CODE,
             LocalCopyErrorKind::Interrupted => SIGNAL_EXIT_CODE,
@@ -461,6 +461,9 @@ impl LocalCopyError {
             LocalCopyErrorKind::FileIo { .. }
             | LocalCopyErrorKind::BackupDirFailed
             | LocalCopyErrorKind::DestinationMkdirFailed { .. } => "RERR_FILEIO",
+            LocalCopyErrorKind::DestinationConflict(DestinationConflict::NotADirectory) => {
+                "RERR_SYNTAX"
+            }
             LocalCopyErrorKind::FilesFromBaseFailed { .. }
             | LocalCopyErrorKind::DestinationEntryFailed { .. }
             | LocalCopyErrorKind::DestinationConflict(_) => "RERR_FILESELECT",
@@ -824,16 +827,60 @@ impl DestinationEntry {
 }
 
 /// Why `get_local_name()` refuses an existing non-directory destination.
+///
+/// The local copy carries it in [`LocalCopyErrorKind::DestinationConflict`],
+/// the network receivers inside an [`io::Error`](std::io::Error).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DestinationConflict {
     /// The file list holds more than one entry (`main.c:834-839`).
     MoreThanOneFile,
     /// The file list's only entry is a directory (`main.c:840-845`).
     DirectoryOverNonDirectory,
+    /// The operand ends in a slash, so it must name a directory
+    /// (`main.c:866-869`).
+    NotADirectory,
 }
 
 impl DestinationConflict {
-    /// The line upstream prints, unprefixed, before exiting `RERR_FILESELECT`.
+    /// The refusal of an existing non-directory, or `None` when the lone
+    /// entry is a non-directory that replaces it.
+    ///
+    /// upstream: main.c:835-846 and :857-869 get_local_name(), in that order.
+    #[must_use]
+    pub const fn over_non_directory(
+        file_total: usize,
+        lone_directory: bool,
+        trailing_slash: bool,
+    ) -> Option<Self> {
+        if file_total > 1 {
+            Some(Self::MoreThanOneFile)
+        } else if lone_directory {
+            Some(Self::DirectoryOverNonDirectory)
+        } else if trailing_slash {
+            Some(Self::NotADirectory)
+        } else {
+            None
+        }
+    }
+
+    /// The code upstream exits with: `RERR_SYNTAX` for a slash on a
+    /// non-directory, `RERR_FILESELECT` for the other two.
+    #[must_use]
+    pub const fn exit_code(self) -> i32 {
+        match self {
+            Self::MoreThanOneFile | Self::DirectoryOverNonDirectory => FILE_SELECT_EXIT_CODE,
+            Self::NotADirectory => MISSING_OPERANDS_EXIT_CODE,
+        }
+    }
+
+    /// Returns the refusal carried by `error`, if it is one.
+    #[must_use]
+    pub fn of(error: &std::io::Error) -> Option<Self> {
+        error.get_ref()?.downcast_ref().copied()
+    }
+
+    /// The line upstream prints, unprefixed, before exiting
+    /// [`exit_code`](Self::exit_code).
     #[must_use]
     pub const fn message(self) -> &'static str {
         match self {
@@ -843,7 +890,22 @@ impl DestinationConflict {
             Self::DirectoryOverNonDirectory => {
                 "ERROR: cannot overwrite non-directory with a directory"
             }
+            Self::NotADirectory => "ERROR: destination path is not a directory",
         }
+    }
+}
+
+impl std::fmt::Display for DestinationConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+impl std::error::Error for DestinationConflict {}
+
+impl From<DestinationConflict> for std::io::Error {
+    fn from(conflict: DestinationConflict) -> Self {
+        Self::new(std::io::ErrorKind::InvalidInput, conflict)
     }
 }
 

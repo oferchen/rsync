@@ -38,6 +38,7 @@ use std::fs;
 
 use tempfile::tempdir;
 
+use engine::local_copy::DestinationConflict;
 use transfer::receiver::ensure_dest_root_exists;
 
 /// The receiver-side pre-flight must materialise the
@@ -135,12 +136,8 @@ fn single_file_without_trailing_slash_does_not_mkdir_destroot() {
     );
 }
 
-/// The helper rejects a destination that resolves to a regular file with
-/// a typed error. Mirrors upstream
-/// `main.c:835-840`: when `file_total > 1` and `S_ISDIR` fails, upstream
-/// emits "destination must be a directory" and exits with
-/// `RERR_FILESELECT`. The Rust port produces an `io::Error::InvalidInput`
-/// with the same semantic.
+/// A destination that resolves to a regular file is refused with upstream's
+/// line and `RERR_FILESELECT` (3) when more than one entry is copied.
 // upstream: main.c:835-840
 #[test]
 fn dest_existing_as_file_returns_typed_error() {
@@ -156,5 +153,13 @@ fn dest_existing_as_file_returns_typed_error() {
         std::io::ErrorKind::InvalidInput,
         "regular-file dest must surface as InvalidInput (got {:?})",
         err.kind()
+    );
+    assert_eq!(
+        err.to_string(),
+        "ERROR: destination must be a directory when copying more than 1 file"
+    );
+    assert_eq!(
+        DestinationConflict::of(&err),
+        Some(DestinationConflict::MoreThanOneFile)
     );
 }

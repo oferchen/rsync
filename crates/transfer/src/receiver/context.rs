@@ -386,6 +386,9 @@ pub struct ReceiverContext {
     /// gate drops. `emit_itemize` reads this to decide whether to force the
     /// created-directory glyph for the root entry.
     pub(in crate::receiver) dest_root: super::dest_root::DestRoot,
+    /// The directories the destination pre-flight made, or a dry run would
+    /// make, which the receiver announces.
+    pub(in crate::receiver) dest_made: super::dest_root::Made,
     /// Flat indices of entries whose missing parent the directory pass must
     /// decide (see `abort_on_entry_without_parent`), in list order.
     pub(in crate::receiver) orphan_entries: Vec<usize>,
@@ -592,6 +595,11 @@ pub struct ReceiverContext {
     /// `f_name(file)`, never `local_name`; generator.c:2555-2556 swaps
     /// `fname` for `f_name(file, NULL)` under `solo_file`).
     pub(in crate::receiver) single_file_renamed_from: Option<std::path::PathBuf>,
+    /// The NDX read state the setup's lone-entry read-ahead left behind. The
+    /// driver continues from it, because a negative index is encoded as a
+    /// difference from the previous one and a fresh state would misread the
+    /// next marker (upstream keeps one read state per stream, io.c read_ndx()).
+    pub(in crate::receiver) pending_ndx_read_codec: Option<protocol::codec::NdxCodecEnum>,
     /// The last whole-file sum read from the sender, which `%C` shows for a
     /// transfer (upstream's `sender_file_sum` global, receiver.c:722).
     pub(in crate::receiver) sender_file_sum:
@@ -906,6 +914,7 @@ impl ReceiverContext {
             make_room_delete_stats: std::cell::Cell::new(DeleteStats::new()),
             pipeline,
             dest_root: super::dest_root::DestRoot::Present,
+            dest_made: super::dest_root::Made::default(),
             orphan_entries: Vec::new(),
             flist_eof: false,
             defer_itemize: false,
@@ -938,6 +947,7 @@ impl ReceiverContext {
             daemon_log_dir: std::path::PathBuf::new(),
             literal_dest: None,
             single_file_renamed_from: None,
+            pending_ndx_read_codec: None,
             sender_file_sum: std::cell::Cell::new([0; crate::progress::MAX_FILE_SUM_LEN]),
             daemon_log_data_read: std::cell::Cell::new(0),
             created_stats: std::cell::Cell::new(protocol::stats::CreatedStats::new()),

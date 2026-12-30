@@ -9,6 +9,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use engine::local_copy::DestinationConflict;
 use logging::{ChangeDirFailed, ChangeDirStep};
 
 /// The failed pre-flight `mkdir` of the destination root.
@@ -259,7 +260,9 @@ pub(in crate::receiver) fn dest_arg_has_trailing_slash(arg: &OsStr) -> bool {
 ///    `mkdir %s failed` even where the stat would also have refused
 ///    (`main.c:789-805`);
 /// 3. accept an existing directory (`main.c:807-834`);
-/// 4. refuse a stat failure other than `ENOENT` (`main.c:847-852`);
+/// 4. refuse an existing non-directory for more than one entry, a lone
+///    directory or a trailing slash, and a stat failure other than `ENOENT`
+///    (`main.c:847-852`);
 /// 5. for more than one entry or a trailing slash, mkdir the root
 ///    (`main.c:857-876`);
 /// 6. otherwise the operand names a lone file: enter its parent, refusing one
@@ -267,6 +270,9 @@ pub(in crate::receiver) fn dest_arg_has_trailing_slash(arg: &OsStr) -> bool {
 ///
 /// A dry run takes every step but the mkdirs, as upstream's `do_mkdir()` and
 /// make_path() do nothing under `dry_run` (syscall.c:2590, util1.c:234).
+///
+/// A lone entry is taken to be a non-directory; the receiver passes the
+/// entry's type to the function behind this one.
 ///
 /// `dest_root` is the operand as given, before a lone file's name is split off
 /// it. Returns `Ok(true)` when a directory was created, `Ok(false)` when the
@@ -281,11 +287,10 @@ pub(in crate::receiver) fn dest_arg_has_trailing_slash(arg: &OsStr) -> bool {
 /// proceeds when `S_ISDIR(st.st_mode)` is true. A symlinked dest root is
 /// the upstream `symlink-dirlink-basis` interop scenario.
 ///
-/// A dangling symlink resolves to `ENOENT`, and the helper would then create
-/// the directory, which would materialize it at the symlink target. To avoid
-/// that footgun we lstat first when the stat reports `NotFound`: if the path
-/// is actually a dangling symlink we propagate the stat-side `NotFound`
-/// instead of auto-creating through the link.
+/// A dangling symlink resolves to `ENOENT`, and upstream's `do_mkdir()` then
+/// fails on the link with `EEXIST` (`main.c:871-875`). The walks that make the
+/// directory here take an existing leaf as success, so the link is lstat()ed
+/// first and refused with that errno; nothing is made at its target.
 ///
 /// # Security model
 ///
@@ -314,8 +319,8 @@ pub(in crate::receiver) fn dest_arg_has_trailing_slash(arg: &OsStr) -> bool {
 /// # Upstream Reference
 ///
 /// - `main.c:878-880` - sets `FLAG_DIR_CREATED` on the first flist entry when
-///   its basename is `.`. Deviation from upstream: this helper does not set
-///   that flag, and oc's delete path does not consume it.
+///   its basename is `.`. This helper does not see the list; the receiver
+///   applies that condition to its result.
 pub fn ensure_dest_root_exists(
     dest_root: &Path,
     file_total: usize,
@@ -326,12 +331,13 @@ pub fn ensure_dest_root_exists(
     ensure_dest_root(
         &fast_io::LiteralRoot::new(dest_root.to_path_buf())?,
         file_total,
+        false,
         trailing_slash,
         dry_run,
         mkpath,
         Entry::Searched,
     )
-    .map(|entered| entered.root == DestRoot::Created)
+    .map(|entered| !dry_run && entered.made != Made::default())
 }
 
 /// How the receiver enters the destination, standing in for upstream's
@@ -430,6 +436,18 @@ pub(in crate::receiver) struct EnteredRoot {
     /// The get_local_name() step that entered it, which names a later failure
     /// to pin it.
     pub(in crate::receiver) step: SelectStep,
+    /// The directories made, or that a dry run would make.
+    pub(in crate::receiver) made: Made,
+}
+
+/// The directories get_local_name() announces: those it made, or would make
+/// without `--dry-run`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::receiver) struct Made {
+    /// How many make_path() made for `--mkpath` (main.c:789-805).
+    pub(in crate::receiver) path: usize,
+    /// Whether the destination's own mkdir ran (main.c:871-883).
+    pub(in crate::receiver) root: bool,
 }
 
 impl EnteredRoot {
@@ -438,8 +456,36 @@ impl EnteredRoot {
             root,
             anchor: None,
             step: SelectStep::ChangeDir1,
+            made: Made {
+                path: 0,
+                root: false,
+            },
         }
     }
+
+    /// The same root, with the directories `made` for it.
+    const fn making(mut self, made: Made) -> Self {
+        self.made = made;
+        self
+    }
+}
+
+/// Whether `path`, less any trailing slash, is a symlink to nothing.
+///
+/// Meant for a path whose stat() said `ENOENT`.
+fn is_dangling_symlink(path: &Path) -> bool {
+    path.components()
+        .as_path()
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
+/// The error `mkdir` gives for a name that is taken.
+fn name_taken() -> io::Error {
+    #[cfg(unix)]
+    return io::Error::from_raw_os_error(fast_io::errno::EEXIST);
+    #[cfg(not(unix))]
+    io::Error::from(io::ErrorKind::AlreadyExists)
 }
 
 /// Enters `dir` the way `entry` says.
@@ -518,7 +564,8 @@ fn create_root(path: &Path, entry: &Entry) -> io::Result<()> {
 /// What [`ensure_dest_root`] found at the destination root.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::receiver) enum DestRoot {
-    /// The root existed, or names a single file's destination.
+    /// The root existed once `--mkpath` had run, or names a lone entry's
+    /// destination.
     #[default]
     Present,
     /// The pre-flight mkdir created the root (`FLAG_DIR_CREATED`).
@@ -528,23 +575,18 @@ pub(in crate::receiver) enum DestRoot {
     DryRunAbsent,
 }
 
-/// [`ensure_dest_root_exists`], also telling a root a dry run left absent
-/// from one that is present.
+/// [`ensure_dest_root_exists`], also taking whether the lone entry is a
+/// directory, and telling a root a dry run left absent from one that is
+/// present.
 pub(in crate::receiver) fn ensure_dest_root(
     dest: &fast_io::LiteralRoot,
     file_total: usize,
+    lone_directory: bool,
     trailing_slash: bool,
     dry_run: bool,
     mkpath: bool,
     entry: Entry,
 ) -> io::Result<EnteredRoot> {
-    let made_root = |created: bool| {
-        if created {
-            DestRoot::Created
-        } else {
-            DestRoot::Present
-        }
-    };
     let dest_root = dest.open();
     let mut stat = dest_root.metadata();
     // upstream: main.c:783 - `cp = strrchr(dest_path, '/')`.
@@ -565,9 +607,12 @@ pub(in crate::receiver) fn ensure_dest_root(
                 if is_refusal(&entry, &cause) && dest_root.is_absolute() && !entry.is_confined() {
                     DestRootFailure::ChangeDir1(cause).into_io()
                 } else {
+                    // upstream: util1.c:242-247 - make_path() takes the EEXIST
+                    // of a dangling symlink as done, so do_mkdir() is what
+                    // reports it, after the slash is lopped.
                     DestRootFailure::Mkdir {
                         cause,
-                        slash_kept: true,
+                        slash_kept: !is_dangling_symlink(dest_root),
                     }
                     .into_io()
                 }
@@ -577,54 +622,55 @@ pub(in crate::receiver) fn ensure_dest_root(
             stat = dest_root.metadata();
         }
     }
-    let created = made > 0 && !dry_run;
+    let path_made = Made {
+        path: made,
+        root: false,
+    };
     match stat {
         Ok(meta) if meta.is_dir() => {
             // upstream: main.c:808-813 - change_dir#1 into the existing
             // directory, RERR_FILESELECT when it fails, even under --dry-run.
             let anchor = enter(dest_root, &entry)
                 .map_err(|cause| DestRootFailure::ChangeDir1(cause).into_io())?;
+            // A directory --mkpath made counts as existing: upstream stats
+            // again and leaves FLAG_DIR_CREATED clear (main.c:801-834).
             return Ok(EnteredRoot {
-                root: made_root(created),
+                root: DestRoot::Present,
                 anchor,
                 step: SelectStep::ChangeDir1,
+                made: path_made,
             });
         }
-        Ok(_) if file_total > 1 || trailing_slash => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!(
-                    "destination root '{}' exists but is not a directory",
-                    dest.given().display(),
-                ),
-            ));
+        Ok(_) => {
+            // upstream: main.c get_local_name() - before any option that skips or
+            // forces an update is looked at, and under --dry-run too.
+            if let Some(conflict) =
+                DestinationConflict::over_non_directory(file_total, lone_directory, trailing_slash)
+            {
+                return Err(conflict.into());
+            }
         }
-        Ok(_) => {}
         Err(err) if err.kind() != io::ErrorKind::NotFound => {
             return Err(DestRootFailure::Stat(err).into_io());
         }
         Err(_) => {}
     }
     if file_total > 1 || trailing_slash {
+        let root_made = Made {
+            root: true,
+            ..path_made
+        };
         if dry_run {
-            return Ok(EnteredRoot::unentered(DestRoot::DryRunAbsent));
+            return Ok(EnteredRoot::unentered(DestRoot::DryRunAbsent).making(root_made));
         }
-        // Distinguish "path absent" from "dangling symlink": if lstat
-        // shows a symlink while stat says NotFound, the link target is
-        // missing and the mkdir would resolve the link and materialize a
-        // directory at the target. Refuse that footgun by surfacing the
-        // original stat error.
-        if dest_root
-            .symlink_metadata()
-            .is_ok_and(|m| m.file_type().is_symlink())
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!(
-                    "destination root '{}' is a dangling symlink",
-                    dest.given().display(),
-                ),
-            ));
+        // upstream: main.c:871 - do_mkdir() fails with EEXIST on a dangling
+        // symlink. The walks below take an existing leaf as made.
+        if is_dangling_symlink(dest_root) {
+            return Err(DestRootFailure::Mkdir {
+                cause: name_taken(),
+                slash_kept: false,
+            }
+            .into_io());
         }
         // upstream: main.c:871 - a single do_mkdir(); an ancestor that is
         // missing fails it with ENOENT unless --mkpath made it above.
@@ -646,15 +692,16 @@ pub(in crate::receiver) fn ensure_dest_root(
             root: DestRoot::Created,
             anchor,
             step: SelectStep::ChangeDir2,
+            made: root_made,
         });
     }
     let Some(parent) = parent_of(dest_root) else {
-        return Ok(EnteredRoot::unentered(made_root(created)));
+        return Ok(EnteredRoot::unentered(DestRoot::Present));
     };
     // upstream: main.c:910-918 - a dry run under --mkpath does not enter the
     // parent it would have made.
     if dry_run && mkpath && parent.metadata().is_err() {
-        return Ok(EnteredRoot::unentered(DestRoot::DryRunAbsent));
+        return Ok(EnteredRoot::unentered(DestRoot::DryRunAbsent).making(path_made));
     }
     // upstream: main.c:919-923 - change_dir#3 into the lone file's parent.
     let anchor = enter(parent, &entry).map_err(|cause| {
@@ -665,9 +712,10 @@ pub(in crate::receiver) fn ensure_dest_root(
         .into_io()
     })?;
     Ok(EnteredRoot {
-        root: made_root(created),
+        root: DestRoot::Present,
         anchor,
         step: SelectStep::ChangeDir3,
+        made: path_made,
     })
 }
 

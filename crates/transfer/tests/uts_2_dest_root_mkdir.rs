@@ -17,6 +17,7 @@ use std::fs;
 
 use tempfile::tempdir;
 
+use engine::local_copy::DestinationConflict;
 use transfer::receiver::ensure_dest_root_exists;
 
 /// Multi-file transfer into a non-existent destination must create the root.
@@ -154,14 +155,8 @@ fn single_level_dest_root_without_mkpath_creates() {
 ///
 /// Upstream `main.c:782-833` accepts a symlinked dest only when
 /// `do_stat()` resolves to a directory. A dangling link returns `ENOENT`
-/// from `do_stat`, falling through to `do_mkdir(dest_path, ACCESSPERMS)`
-/// which would resolve the link and materialize a directory at the
-/// outside-the-module target. oc-rsync diverges intentionally on this
-/// edge: the helper combines the stat `NotFound` result with an lstat
-/// follow-up; if the path is actually a dangling symlink we propagate
-/// `NotFound` instead of calling `create_dir_all`. This keeps the
-/// auto-create path safe without the strict refusal that broke the
-/// `symlink-dirlink-basis` interop scenario (UTS-SLDB).
+/// from `do_stat`, falling through to `do_mkdir()`, which fails with
+/// `EEXIST` on the link itself and exits `RERR_FILEIO` (main.c:871-875).
 #[cfg(unix)]
 #[test]
 fn rejects_broken_symlink_dest_root() {
@@ -182,9 +177,9 @@ fn rejects_broken_symlink_dest_root() {
     assert!(!outside_target.exists(), "target must remain dangling");
 
     let err = ensure_dest_root_exists(&dest, 3, false, false, false)
-        .expect_err("dangling-symlink dest root must surface NotFound");
+        .expect_err("dangling-symlink dest root must fail its mkdir");
 
-    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
     assert!(
         !outside_target.exists(),
         "helper must not materialize the symlink target"
@@ -273,7 +268,41 @@ fn rejects_existing_non_directory_at_dest_root() {
         .expect_err("non-directory dest root must error");
 
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(
+        err.to_string(),
+        "ERROR: destination must be a directory when copying more than 1 file"
+    );
+    assert_eq!(
+        DestinationConflict::of(&err),
+        Some(DestinationConflict::MoreThanOneFile)
+    );
     assert!(dest.is_file(), "the file stays intact");
+}
+
+/// A trailing slash on a lone file's destination that is not a directory is
+/// `RERR_SYNTAX` (1), not `RERR_FILESELECT`, in a dry run too.
+///
+/// upstream: main.c:857-869. `stat("file/")` itself fails on Linux, so the
+/// flag is passed apart from the path.
+#[test]
+fn rejects_a_trailing_slash_on_a_non_directory() {
+    let tmp = tempdir().expect("tempdir");
+    let dest = tmp.path().join("existing_file");
+    fs::write(&dest, b"x").expect("seed file");
+
+    for dry_run in [false, true] {
+        let err = ensure_dest_root_exists(&dest, 1, true, dry_run, false)
+            .expect_err("a slash on a non-directory must error");
+        assert_eq!(
+            err.to_string(),
+            "ERROR: destination path is not a directory"
+        );
+        assert_eq!(
+            DestinationConflict::of(&err).map(DestinationConflict::exit_code),
+            Some(1)
+        );
+        assert_eq!(fs::read(&dest).expect("read"), b"x");
+    }
 }
 
 /// UTS-SLDB: a symlink-to-dangling-link-target (one link points at
@@ -294,7 +323,7 @@ fn rejects_chained_dangling_symlink_dest_root() {
 
     let err = ensure_dest_root_exists(&dangling_link, 3, false, false, false)
         .expect_err("dangling-chain symlink dest must error");
-    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
     assert!(
         !intermediate.exists(),
         "no auto-create through the dangling chain"

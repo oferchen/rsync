@@ -17,7 +17,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use logging::{PhaseTimer, debug_log, info_log};
-use protocol::codec::{MonotonicNdxWriter, create_ndx_codec};
+use protocol::codec::MonotonicNdxWriter;
 
 use metadata::apply_metadata_with_cached_stat;
 
@@ -381,7 +381,7 @@ impl ReceiverContext {
             self.request_replay_updates(requested, &setup, writer, &mut wanted)?;
             (metadata_errors, stats)
         };
-        let mut ndx_read_codec = create_ndx_codec(self.protocol.as_u8());
+        let mut ndx_read_codec = self.take_ndx_read_codec();
 
         // upstream: compat.c:418-420 getenv_nstr() pins every batch to the zlib
         // codec, carried on the compact `-z` flag; there is no negotiated

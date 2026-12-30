@@ -1467,7 +1467,12 @@ impl ReceiverContext {
                 && self.config.connection.client_mode
                 && !self.should_emit_itemize()
             {
-                info_log!(Name, 1, "{}", self.file_list[file_idx].path().display());
+                info_log!(
+                    Name,
+                    1,
+                    "{}",
+                    self.listed_path(&self.file_list[file_idx]).display()
+                );
             }
         }
 

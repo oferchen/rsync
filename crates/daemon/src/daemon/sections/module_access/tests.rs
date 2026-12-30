@@ -1203,6 +1203,7 @@ mod module_access_tests {
         let mut config = ServerConfig::default();
         let _ = apply_long_form_args(&args, &mut config);
         assert!(config.flags.info_flags.itemize);
+        assert!(config.flags.info_flags.out_format_forwards_i);
     }
 
     #[test]
@@ -1239,6 +1240,7 @@ mod module_access_tests {
         let mut config = ServerConfig::default();
         let _ = apply_long_form_args(&args, &mut config);
         assert!(!config.flags.info_flags.itemize);
+        assert!(!config.flags.info_flags.out_format_forwards_i);
     }
 
     #[test]

@@ -52,9 +52,8 @@ impl ReceiverContext {
     /// per-connection protocol property, so one binary must serve both a peer that
     /// negotiated it and one that did not. When INC_RECURSE is negotiated the
     /// transfer is driven by
-    /// [`run_pipelined_incremental`](Self::run_pipelined_incremental), which itself
-    /// chooses its lazy per-segment path via `should_stream_incremental` (a genuine
-    /// multi-segment sub-list stream) or its batch body otherwise. A transfer that
+    /// [`run_pipelined_incremental`](Self::run_pipelined_incremental), which walks
+    /// the list one sub-list segment at a time. A transfer that
     /// never negotiated INC_RECURSE keeps the plain
     /// [`run_pipelined`](Self::run_pipelined) receiver, byte-for-byte as before.
     ///

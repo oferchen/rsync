@@ -69,12 +69,7 @@ impl FileListWindow {
         self.entries.get_mut(idx - self.phys_base)
     }
 
-    /// The entry at absolute flat index 0 while nothing has been released.
-    pub(in crate::receiver) fn first(&self) -> Option<&FileEntry> {
-        self.get(0)
-    }
-
-    /// Mutable form of [`Self::first`].
+    /// The entry at absolute flat index 0, mutably, while nothing has been released.
     pub(in crate::receiver) fn first_mut(&mut self) -> Option<&mut FileEntry> {
         self.get_mut(0)
     }

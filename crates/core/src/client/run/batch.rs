@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use engine::batch::{BatchConfig, BatchStats, BatchWriter};
+use engine::local_copy::DestinationConflict;
 use protocol::filters::{FilterRuleWireFormat, RuleType};
 
 use crate::message::Role;
@@ -523,8 +524,22 @@ fn unfinished_replay(
 /// `exit_cleanup(RERR_PROTOCOL)` (exit 2). A filter file that ends the run
 /// exits RERR_FILEIO (11). Every other failure keeps the generic replay-failure
 /// code, except a shutdown signal, which ends the replay on the bare
-/// `RERR_SIGNAL` (20) trailer as rsync.c:927 `exit_cleanup(RERR_SIGNAL)` does.
+/// `RERR_SIGNAL` (20) trailer as rsync.c:927 `exit_cleanup(RERR_SIGNAL)` does,
+/// and a destination main.c `get_local_name()` refuses, which the lone receiver
+/// reports as on a pull.
 fn map_replay_error(e: std::io::Error) -> ClientError {
+    if DestinationConflict::of(&e).is_some()
+        || transfer::DestRootMkdirError::of(&e).is_some()
+        || transfer::DestRootSelectError::of(&e).is_some()
+    {
+        return remote::reporting_side::local_failure_error(
+            &e,
+            None,
+            remote::reporting_side::ReportingSide::PreFork,
+            0,
+            None,
+        );
+    }
     if transfer::shared::is_signal_shutdown(&e) {
         return local_abort_error(&e, crate::exit_code::ExitCode::Signal, Role::Client);
     }
@@ -706,13 +721,18 @@ fn build_replay_server_config(
     // them to the batch's, so evaluate before the stream-flag overrides below.
     if let Some(flags) = compat_flags {
         crate::server::setup::refuse_incompatible_inc_recurse(
-            server_config.allows_inc_recurse(),
+            config.allow_inc_recurse(false),
             flags,
             true,
         )
         .map_err(|e| {
-            let code = crate::server::error::rerr_for_io_error(&e);
-            ClientError::new(code, rsync_error!(code, "{}", e).with_role(Role::Client))
+            // upstream: compat.c:805-811 - the bare line, then
+            // exit_cleanup(RERR_SYNTAX) as the not yet forked receiver.
+            cause_line_error(
+                e.to_string(),
+                crate::exit_code::ExitCode::Syntax,
+                Role::PreForkReceiver,
+            )
         })?;
     }
 
@@ -1021,6 +1041,19 @@ mod tests {
         assert_eq!(err.exit_code(), 1);
         assert!(err.to_string().contains("batch replay failed: disk full"));
     }
+    /// A destination get_local_name() refuses ends a replay as it ends a pull:
+    /// upstream's line and code, not the generic exit-1 replay failure.
+    ///
+    /// upstream: main.c:835-846 and :871-875
+    #[test]
+    fn replay_reports_a_refused_destination_as_the_receiver_does() {
+        let err = map_replay_error(DestinationConflict::DirectoryOverNonDirectory.into());
+        assert_eq!(err.exit_code(), 3);
+        assert_eq!(
+            err.cause_line(),
+            Some("ERROR: cannot overwrite non-directory with a directory")
+        );
+    }
     #[test]
     fn read_batch_rejects_remote_destination() {
         let batch_cfg = read_batch_config(30);
@@ -1112,7 +1145,8 @@ mod tests {
     /// set_allow_inc_recurse() on the invocation's own options, so replaying an
     /// inc-recursive batch with options that need the whole list (or without
     /// -r, which the batch's recurse bit does not rescue) aborts RERR_SYNTAX
-    /// instead of mis-replaying the stream.
+    /// instead of mis-replaying the stream. So does --no-inc-recursive
+    /// (options.c:665), which that function never sets back to 1.
     #[test]
     fn read_batch_refuses_inc_recurse_its_options_disallow() {
         let temp = test_support::create_tempdir();
@@ -1134,16 +1168,25 @@ mod tests {
                     .transfer_args([dest.clone()])
                     .build(),
             ),
+            (
+                "--no-inc-recursive",
+                ClientConfig::builder()
+                    .recursive(true)
+                    .inc_recursive_send(false)
+                    .transfer_args([dest.clone()])
+                    .build(),
+            ),
         ] {
             let err = handle_batch_read(&read_cfg, &config)
                 .expect("read mode handled")
                 .expect_err(name);
             assert_eq!(err.exit_code(), 1, "{name}: RERR_SYNTAX");
-            assert!(
-                err.to_string()
-                    .contains("Incompatible options specified for inc-recursive batch file."),
+            assert_eq!(
+                err.cause_line(),
+                Some("Incompatible options specified for inc-recursive batch file."),
                 "{name}: {err}"
             );
+            assert!(err.to_string().contains("[Receiver="), "{name}: {err}");
         }
 
         // Opposed control: plain -r with --delete is allowed, so whatever the
@@ -1154,7 +1197,11 @@ mod tests {
             .transfer_args([dest])
             .build();
         if let Err(err) = handle_batch_read(&read_cfg, &config).expect("read mode handled") {
-            assert!(!err.to_string().contains("Incompatible options"), "{err}");
+            assert!(
+                !err.cause_line()
+                    .is_some_and(|line| line.contains("Incompatible options")),
+                "{err}"
+            );
         }
     }
 

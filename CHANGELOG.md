@@ -179,6 +179,9 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A push with `-R` obeys `/./` in a source name that is not valid UTF-8. The files went to the wrong directory, and `--delete` removed others, exit 0 (#9463)
 - A push or pull obeys `-/ /full/path` in the filter file of a subdirectory, anchors the rules of a filter file that another one names at its own directory, reads a file named with a path (`: /.g`) in the directories above too, and with `--delete` obeys the `/` of `:/ .f`. Excluded files were copied and protected files deleted, exit 0. With `:/ .f`, `- /x` in `d/.f` means `/x`, so `--delete` now removes a `d/x` that it kept (#9494, #9498)
 - `--files-from` with `--delete-missing-args` keeps the destination's copy of a name below a directory that a module's rule or the client's `--exclude` leaves out. It was deleted, or the run ended with exit 4 (#9143)
+- One source directory copied by a push, pull or `--read-batch` to a name that does not exist lands where rsync puts it: an empty directory becomes that name (`oc-rsync -r host:src/empty out/new`), not `out/new/empty` (#9144)
+- A push, pull or `--read-batch` onto an existing file, or a symlink to one, with more than one entry or a directory is refused with rsync's line and exit code, and the file is kept, also with `-n`, `--force` and `-b`. `src/empty/` pushed to a daemon replaced the file with a directory, exit 0 (#9144)
+- A push, pull or `--read-batch` onto a symlink that points nowhere does what rsync does: one empty directory takes its place, and more than one entry ends with `mkdir "..." failed: File exists (17)`, exit 11. It was refused with a message of our own, exit 3 (#9950)
 
 #### Local copy only
 
@@ -226,6 +229,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - `--read-batch` with `-n` or `--list-only` leaves the destination alone. It overwrote, created and backed up files. The exit code is that of rsync 3.5.2, also where a directory that is not empty is in the way of a file (23) (#9165, #9227)
 - `--read-batch` builds each file from the basis the batch names, and `--append` batches of rsync 3.5.2 are written after the kept part of the file. The file could be wrong, exit 0 (#8809, #9068)
 - A replay keeps files that are newer, already present or outside the size limits, as rsync 3.5.2 does. It rewrote them from the batch (#8746)
+- `--read-batch` with `--no-inc-recursive` refuses a batch that was recorded with incremental recursion, as rsync does, before anything is written (#9144)
 
 #### Daemon
 
@@ -312,6 +316,8 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - `-d` without `-r` lists the contents of a directory only when its name ends in a slash or is `.`, and `-x` sends a mount point without its contents; `-xx` leaves it out (#9130)
 - QUIC uses the `aws-lc-rs` crypto library, so a build with QUIC needs a C compiler. A client offers the post-quantum key exchange `X25519MLKEM768` first and still works with older builds (#9064)
 - A local copy that writes a batch records incremental recursion, in the layout rsync 3.5.1 uses (#8261)
+- A push or pull with `-i` or `-v` and `--mkpath` prints `created N directories for ...`, and a dry run prints `created directory ...`, as rsync does. `Number of created files` no longer counts a destination that was made to hold a source directory (#9144)
+- A dry run of a push or pull with `-i` shows a file that replaces a symlink, FIFO or device as new, as the real run does (#9144)
 
 ### Added
 

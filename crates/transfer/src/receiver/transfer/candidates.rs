@@ -103,9 +103,8 @@ pub(super) fn dest_mtime(meta: &fast_io::EntryMetadata) -> (i64, u32) {
 /// FIFO, a socket, a device without `--write-devices` - is an obstacle that
 /// `delete_item()` clears first.
 ///
-/// The metadata handed in is the follow-stat the candidate pass already took,
-/// so a symlink is classified by its target here; the removal itself re-probes
-/// with `lstat` and acts on the link, never through it.
+/// On Unix the metadata handed in is an `lstat`, so a symlink is an obstacle
+/// whether or not it resolves, and the removal acts on the link.
 ///
 /// # Upstream Reference
 ///
@@ -1200,8 +1199,11 @@ impl ReceiverContext {
             // absent -> ITEM_TRANSFER | ITEM_IS_NEW; present and quick-check
             // match -> itemize(...,0,...); present and differing -> ITEM_TRANSFER
             // plus the attribute diff.
+            // upstream: generator.c:2595-2612 - an entry a regular file cannot
+            // be written over is deleted first (do_unlink() and do_rmdir() are
+            // no-ops in a dry run) and leaves `statret = -1`, so the row is new.
             match fs::symlink_metadata(dest_path).map(fast_io::EntryMetadata::from) {
-                Ok(meta) => {
+                Ok(meta) if !dest_blocks_regular_file(&meta, self.config.write.write_devices) => {
                     let base = if quick_check_matches(
                         entry,
                         dest_path,
@@ -1217,7 +1219,7 @@ impl ReceiverContext {
                     };
                     self.itemize_existing_flags(entry, dest_path, Some(&meta), base)
                 }
-                Err(_) => new_iflags(transfer_seed(always_checksum.is_some())),
+                Ok(_) | Err(_) => new_iflags(transfer_seed(always_checksum.is_some())),
             }
         }
     }
@@ -3618,6 +3620,59 @@ mod itemize_order_tests {
             ctx.created_stats.get().symlinks,
             0,
             "a replaced symlink is not a creation"
+        );
+    }
+
+    /// Dry-run leg: a regular file over a symlink, whether or not the symlink
+    /// resolves, or over any other entry that is not a regular file, is a
+    /// creation. The real run removes the entry before it itemizes
+    /// (generator.c:2595-2612), so comparing the file with the entry's own size
+    /// and time would announce a change the real run never prints.
+    #[test]
+    #[cfg(unix)]
+    fn dry_run_plan_counts_a_file_over_a_non_regular_entry_as_new() {
+        use crate::generator::ItemFlags;
+
+        let dir = test_support::create_tempdir();
+        let dest = dir.path();
+        std::fs::write(dest.join("target"), b"twelve bytes").expect("seed link target");
+        std::os::unix::fs::symlink("nowhere", dest.join("dangling")).expect("dangling symlink");
+        std::fs::create_dir(dest.join("emptydir")).expect("seed directory");
+        std::os::unix::fs::symlink("target", dest.join("link")).expect("symlink to a file");
+        std::fs::write(dest.join("regular"), b"twelve bytes").expect("seed regular file");
+
+        let hs = handshake();
+        let mut config = itemize_client_config();
+        config.flags.dry_run = true;
+        let mut ctx = ReceiverContext::new_for_test(&hs, config);
+        ctx.defer_itemize = true;
+        ctx.file_list = Vec::from(
+            ["dangling", "emptydir", "link", "regular"]
+                .map(|name| FileEntry::new_file(name.into(), 5, 0o644)),
+        )
+        .into();
+
+        let (plan, rows) = dry_run_pass(&ctx, dest);
+
+        let new = ItemFlags::ITEM_TRANSFER | ItemFlags::ITEM_IS_NEW;
+        assert_eq!(plan.len(), 4, "every file is requested: {plan:?}");
+        for (idx, iflags) in &plan[..3] {
+            assert_eq!(*iflags, new, "entry {idx} replaces a non-regular entry");
+            assert!(
+                rows[*idx].1.starts_with(">f+++++++++"),
+                "entry {idx}: {:?}",
+                rows[*idx].1
+            );
+        }
+        assert_eq!(
+            plan[3].1 & ItemFlags::ITEM_IS_NEW,
+            0,
+            "a regular file in place is compared, not created"
+        );
+        assert_eq!(ctx.created_stats.get().files, 3);
+        assert!(
+            std::fs::symlink_metadata(dest.join("dangling")).is_ok_and(|m| m.is_symlink()),
+            "a dry run keeps the entry"
         );
     }
 }
