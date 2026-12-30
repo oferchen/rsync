@@ -1,0 +1,49 @@
+# Temporary: what -X does with the alternate data streams of a file on Windows,
+# as a local copy, a push and a pull. On master most of the tests are meant to
+# fail; their output says how. Not for master.
+name: Windows xattrs (temporary)
+
+on:
+  push:
+    branches: [test/windows-xattrs]
+
+permissions:
+  contents: read
+
+env:
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      OPENSSL_SRC_PERL: 'C:\Strawberry\perl\bin\perl.exe'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (stable)
+        uses: ./.github/actions/rust-toolchain
+        with:
+          channel: stable
+          components: clippy
+
+      - name: Install cargo-nextest
+        uses: ./.github/actions/install-cargo-nextest-windows
+
+      - name: Build the program
+        run: cargo build --locked -p bin --bin oc-rsync
+
+      - name: Tests
+        run: cargo nextest run --locked --no-fail-fast -p test-support --test windows_streams
+
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked -p test-support --test windows_streams --no-deps -- -D warnings
