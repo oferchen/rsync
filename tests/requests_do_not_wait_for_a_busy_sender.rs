@@ -7,7 +7,8 @@
 //! write when that is read. A receiving side that waits for room for its
 //! requests then waits for ever, and so does the sender.
 //!
-//! The runs have no time limit of their own: a hang ends with the test runner's.
+//! `--timeout` ends a run in which nothing moves, so a hang fails with exit code 30
+//! and the name of the process that waited.
 //!
 //! upstream: io.c `perform_io()` reads while it waits to write; main.c do_recv()
 //! has a process of its own for each direction.
@@ -101,7 +102,7 @@ impl Trees {
     fn copy(&self, options: &[&str], from: &str, to: &str) {
         let output = Command::new(oc())
             .current_dir(&self.root)
-            .args(["-rI", "-B700"])
+            .args(["-rI", "-B700", "--timeout=60"])
             .args(options)
             .args([from, to])
             .output()
