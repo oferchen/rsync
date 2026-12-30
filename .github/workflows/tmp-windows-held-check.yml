@@ -64,7 +64,8 @@ jobs:
         run: |
           cargo nextest run --locked --no-fail-fast --all-features -p bin \
             --test windows_keep_dirlinks --test windows_listed_names \
-            --test windows_new_file_attributes --test windows_refs_clone
+            --test windows_new_file_attributes --test windows_refs_clone \
+            --test link_dest_second_run
 
   rows:
     runs-on: windows-latest
@@ -145,6 +146,11 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: python tools/windows_copy_compare.py loops
+
+      - name: Calls into the file system
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: python tools/windows_copy_compare.py calls "base=$env:RUNNER_TEMP\base.exe" "branch=$env:RUNNER_TEMP\branch.exe"
 
       - name: Speed, held to 3 % of the commit before the check
         if: ${{ !cancelled() }}

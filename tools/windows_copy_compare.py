@@ -10,6 +10,7 @@
     python windows_copy_compare.py mounts NAME=EXE...
     python windows_copy_compare.py linkdest NAME=EXE...
     python windows_copy_compare.py loops
+    python windows_copy_compare.py calls NAME=EXE...
 
 `table` copies one file of each kind and prints what the copy is like. `speed`
 runs the builds in turn and compares each with the first one; a build with the
@@ -19,9 +20,12 @@ file. `create` creates files relative to an open directory with each attribute.
 `mounts` copies into a destination with a mounted folder, with a mount point
 made by hand and with a junction; the names `robocopy` and `msys` stand for
 those programs. `linkdest` prints what a second run with --link-dest shows.
-`loops` times ways to copy 200 files of 4 MiB. Temporary, not for master.
+`loops` times ways to copy 200 files of 4 MiB. `calls` counts the calls into the
+file system for 1,000 files. Temporary, not for master.
 """
 
+import collections
+import csv
 import ctypes
 import math
 import os
@@ -715,6 +719,44 @@ def loops():
         print(f"loops | {way} | median {statistics.median(times) * 1000:.1f} ms ({low * 1000:.1f} to {high * 1000:.1f})", flush=True)
 
 
+def calls(builds):
+    """What the kernel is asked for with 1,000 files, per build and case.
+
+    Events carry the number of the process. The program's is known, so the calls of other programs are left out.
+    """
+    root = Path(tempfile.mkdtemp(prefix="calls", dir=os.environ["RUNNER_TEMP"]))
+    deep_source(root, 1, 1000)
+    trace, table = root / "trace.etl", root / "trace.csv"
+    logger = "NT Kernel Logger"
+    for name, exe in builds:
+        for case, dest, options in (
+            ("new files", "dest", []),
+            ("unchanged", "dest", []),
+            ("--link-dest, new destination", "linked", ["--link-dest=../dest"]),
+            ("--link-dest, unchanged", "linked", ["--link-dest=../dest"]),
+        ):
+            tool("logman", "start", logger, "-p", "Windows Kernel Trace", "0x06000001", "-nb", "64", "256", "-bs", "1024", "-o", str(trace), "-ets")
+            try:
+                run = subprocess.Popen([exe, "-rt", *options, "src/", f"{dest}/"], cwd=root)
+                code = run.wait()
+            finally:
+                tool("logman", "stop", logger, "-ets")
+            tool("tracerpt", str(trace), "-o", str(table), "-of", "CSV", "-y")
+            seen = collections.Counter()
+            with open(table, encoding="utf-8", errors="replace", newline="") as file:
+                rows = csv.reader(file)
+                process = [title.strip() for title in next(rows)].index("PID")
+                for fields in rows:
+                    if fields and fields[0].strip() == "FileIo" and int(fields[process].strip(), 16) == run.pid:
+                        seen[fields[1].strip()] += 1
+            counted = ", ".join(f"{event} {number}" for event, number in seen.most_common())
+            print(f"calls | {case} | {name} | exit {code} | {counted}", flush=True)
+            trace.unlink()
+            table.unlink()
+        for dest in ("dest", "linked"):
+            shutil.rmtree(root / dest)
+
+
 GATE = 0.03
 
 
@@ -872,7 +914,7 @@ def main():
     elif mode in ("create", "streams", "loops"):
         {"create": create, "streams": streams, "loops": loops}[mode]()
     else:
-        {"table": table, "volumes": volumes, "dedup": dedup, "readonly": read_only, "mounts": mounts, "linkdest": linkdest}[mode](builds)
+        {"table": table, "volumes": volumes, "dedup": dedup, "readonly": read_only, "mounts": mounts, "linkdest": linkdest, "calls": calls}[mode](builds)
 
 
 main()
