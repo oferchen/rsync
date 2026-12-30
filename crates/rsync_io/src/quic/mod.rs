@@ -70,6 +70,7 @@ use std::time::{Duration, Instant};
 pub use bandwidth::{BandwidthLimiter, ThrottlingWriter};
 
 use bytes::Bytes;
+use fast_io::late_wait::LateWaits;
 use quinn_proto::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use quinn_proto::{ClientConfig, ServerConfig};
 pub use rustls::RootCertStore;
@@ -277,6 +278,9 @@ struct Hub {
     /// without a limit, so that a test of `io_timeout` never waits.
     #[cfg(test)]
     facade_skips_time: std::sync::atomic::AtomicBool,
+    /// How much too long the next wait skipped that way takes.
+    #[cfg(test)]
+    facade_oversleeps: Mutex<Duration>,
     /// Transmits the driver sent as multi-datagram GSO trains.
     #[cfg(test)]
     gso_trains: AtomicUsize,
@@ -297,6 +301,8 @@ impl Hub {
             clock_ahead: Mutex::new(Duration::ZERO),
             #[cfg(test)]
             facade_skips_time: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            facade_oversleeps: Mutex::new(Duration::ZERO),
             #[cfg(test)]
             gso_trains: AtomicUsize::new(0),
         }
@@ -384,6 +390,14 @@ struct Io {
     hub: Arc<Hub>,
 }
 
+/// What a read or write knows about its own waits.
+#[derive(Default)]
+struct Waited {
+    /// When it began to wait.
+    since: Option<Instant>,
+    late: LateWaits,
+}
+
 impl Io {
     /// Marks facade work pending and wakes the driver if it is asleep.
     fn signal(&self) {
@@ -399,16 +413,18 @@ impl Io {
 
     /// Waits until the driver has news for a read or write that cannot go on,
     /// but only until nothing has moved in either direction for `io_timeout`.
-    /// `since` is when this call began to wait.
+    ///
+    /// After a wait that ended much too late, because this process was stopped,
+    /// the driver gets half that time to hand over what has arrived meanwhile.
     ///
     /// upstream: io.c:check_timeout() compares MAX(last_io_out, last_io_in).
     fn wait_for_peer<'a>(
         &self,
         st: MutexGuard<'a, State>,
-        since: &mut Option<Instant>,
+        waited: &mut Waited,
     ) -> io::Result<MutexGuard<'a, State>> {
         let now = self.hub.now();
-        let since = *since.get_or_insert(now);
+        let since = *waited.since.get_or_insert(now);
         let idle_since = st.last_io.map_or(since, |at| at.max(since));
         let deadline = st
             .io_timeout
@@ -426,17 +442,27 @@ impl Io {
             return Err(io::Error::new(io::ErrorKind::TimedOut, text));
         }
         let left = deadline - now;
+        let st = self.wait_at_most(st, left);
+        let end = self.hub.now();
+        if waited.late.forgive(left, end.saturating_duration_since(now)) {
+            waited.since = end.checked_sub(limit / 2);
+        }
+        Ok(st)
+    }
+
+    /// Waits for the driver's news, no longer than `left`.
+    fn wait_at_most<'a>(&self, st: MutexGuard<'a, State>, left: Duration) -> MutexGuard<'a, State> {
         #[cfg(test)]
         if self.hub.facade_skips_time.load(Ordering::Relaxed) {
-            *self.hub.clock_ahead.lock().expect("clock") += left;
-            return Ok(st);
+            let over = std::mem::take(&mut *self.hub.facade_oversleeps.lock().expect("clock"));
+            *self.hub.clock_ahead.lock().expect("clock") += left + over;
+            return st;
         }
-        let (st, _) = self
-            .shared
+        self.shared
             .cond
             .wait_timeout(st, left)
-            .unwrap_or_else(PoisonError::into_inner);
-        Ok(st)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
     }
 
     /// Ends the connection for this side now, without waiting.
@@ -1344,7 +1370,7 @@ impl Read for QuicStream {
         }
         let shared = &self.io.shared;
         let mut st = shared.lock();
-        let mut since = None;
+        let mut waited = Waited::default();
         loop {
             if !st.recv.is_empty() {
                 let mut copied = 0;
@@ -1381,7 +1407,7 @@ impl Read for QuicStream {
             if st.drained {
                 return Err(error::driver_gone("driver exited mid-stream"));
             }
-            st = self.io.wait_for_peer(st, &mut since)?;
+            st = self.io.wait_for_peer(st, &mut waited)?;
         }
     }
 }
@@ -1394,7 +1420,7 @@ impl Write for QuicStream {
         self.io.trace_udp_events();
         let shared = &self.io.shared;
         let mut st = shared.lock();
-        let mut since = None;
+        let mut waited = Waited::default();
         loop {
             if let Some(terminal) = &st.terminal {
                 return Err(match terminal {
@@ -1425,7 +1451,7 @@ impl Write for QuicStream {
             if st.drained {
                 return Err(error::driver_gone("driver exited mid-stream"));
             }
-            st = self.io.wait_for_peer(st, &mut since)?;
+            st = self.io.wait_for_peer(st, &mut waited)?;
         }
     }
 
@@ -2367,6 +2393,27 @@ mod tests {
 
         let error = stream.write(b"x").expect_err("nothing leaves");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    /// WHY: after a stop of this process the driver may run later than the reader,
+    /// so what has arrived is not there yet when the reader looks at the clock.
+    /// It gets half of `--timeout` more, once. Then the peer is really silent.
+    #[test]
+    fn a_wait_that_a_stop_made_too_long_gives_the_driver_time() {
+        let limit = Duration::from_secs(6);
+        let stop = Duration::from_secs(20);
+        let mut stream = stream_in_state(State {
+            io_timeout: Some(limit),
+            ..State::default()
+        });
+        let hub = Arc::clone(&stream.io.hub);
+        hub.facade_skips_time.store(true, Ordering::Relaxed);
+        *hub.facade_oversleeps.lock().expect("clock") = stop;
+        let error = stream.read(&mut [0u8; 1]).expect_err("nothing arrives");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        let waited = hub.clock_ahead();
+        assert!(waited > limit + stop + limit / 3, "{waited:?}");
+        assert!(waited <= limit + stop + limit / 2, "{waited:?}");
     }
 
     /// upstream: io.c:check_timeout() takes the later of the last input and

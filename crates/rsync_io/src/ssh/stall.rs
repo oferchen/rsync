@@ -27,6 +27,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use fast_io::late_wait::LateWaits;
+
 /// Lower bound on the watchdog poll interval.
 ///
 /// For sub-second timeouts (used by tests) a naive `io_timeout / 2` would busy
@@ -191,8 +193,10 @@ impl IoStallWatchdog {
             .name("ssh-io-stall-watchdog".into())
             .spawn(move || {
                 let mut abort = Some(abort);
+                let mut late = LateWaits::default();
                 let (lock, cvar) = &*thread_pair;
                 loop {
+                    let began = Instant::now();
                     let guard = lock
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -204,8 +208,11 @@ impl IoStallWatchdog {
                         return;
                     }
 
+                    // This thread cannot see what is waiting to be read, so after
+                    // a stop of the process the reader gets one more interval.
+                    let forgiven = late.forgive(poll, began.elapsed());
                     // upstream: io.c:267 `if (t - chk >= io_timeout)` aborts.
-                    if thread_progress.idle() >= io_timeout {
+                    if !forgiven && thread_progress.idle() >= io_timeout {
                         thread_fired.store(true, Ordering::Release);
                         if let Some(action) = abort.take() {
                             action();

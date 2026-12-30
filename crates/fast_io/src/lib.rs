@@ -162,6 +162,7 @@ pub mod held_dir;
 pub mod inplace_open;
 /// Kernel version parsing and io_uring probe logging.
 pub mod kernel_version;
+pub mod late_wait;
 /// Cached runtime probes for Linux-specific kernel capabilities used by the
 /// SEC-1 dirfd sandbox.
 ///

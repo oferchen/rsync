@@ -7,6 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use fast_io::late_wait::LateWaits;
+
 use crate::ForkPoint;
 
 /// Longest single wait, in seconds (upstream: rsync.h SELECT_TIMEOUT).
@@ -34,6 +36,8 @@ pub(crate) struct IoTimeout {
     /// The last transfer output; `None` before the first, which counts as long
     /// ago (upstream: io.c:116 `last_io_out` starts at 0).
     last_output: Option<Instant>,
+    /// Finds the waits after which the time must not be judged.
+    late: LateWaits,
 }
 
 impl IoTimeout {
@@ -52,6 +56,7 @@ impl IoTimeout {
             clock,
             last_io: None,
             last_output: None,
+            late: LateWaits::default(),
         }
     }
 
@@ -130,6 +135,23 @@ impl IoTimeout {
             self.last_output
                 .is_none_or(|at| self.now().saturating_duration_since(at) >= lull)
         })
+    }
+
+    /// When a wait begins, for [`IoTimeout::was_late`]. `None` without a timeout,
+    /// where nobody asks.
+    pub(crate) fn start_of_wait(&self) -> Option<Instant> {
+        self.limit().map(|_| self.now())
+    }
+
+    /// Whether the wait that began at `began` and was to end within `bound` ended
+    /// so late that its result says nothing about the peer. Then the caller waits
+    /// once more before it calls [`IoTimeout::check`].
+    pub(crate) fn was_late(&mut self, began: Option<Instant>, bound: Option<Duration>) -> bool {
+        let (Some(began), Some(bound)) = (began, bound) else {
+            return false;
+        };
+        let took = self.now().saturating_duration_since(began);
+        self.late.forgive(bound, took)
     }
 
     /// Called when a wait ended with nothing ready: fails once the connection

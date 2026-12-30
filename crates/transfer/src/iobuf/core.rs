@@ -523,6 +523,10 @@ impl<'a> Core<'a> {
     /// for room can come from inside a write of the multiplex buffer. Upstream
     /// passes the same condition to check_timeout() (io.c:934).
     ///
+    /// A wait that ended much later than it should, because this process was
+    /// stopped, does not check the time: over `ssh://` and QUIC another thread or
+    /// process still has to hand over what has arrived.
+    ///
     /// Output that the bandwidth limit holds back waits for its time in place of
     /// room, and the input is still read. upstream: io.c sleep_for_bwlimit()
     /// sleeps in select() without a descriptor; perform_io() then reads input and
@@ -557,6 +561,7 @@ impl<'a> Core<'a> {
             .into_iter()
             .flatten()
             .min();
+        let began = self.timeout.start_of_wait();
         let waited = match bound {
             Some(period) if owed.is_some() => self.transport.pause(poll_input && !sleeps, period),
             _ => self.transport.wait(poll_input, want_output, bound),
@@ -565,6 +570,7 @@ impl<'a> Core<'a> {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => Default::default(),
             other => other?,
         };
+        let late = self.timeout.was_late(began, bound);
         if !sleeps {
             crate::shared::check_shutdown()?;
         }
@@ -572,7 +578,9 @@ impl<'a> Core<'a> {
             if need_input {
                 self.queue_keepalive()?;
             }
-            self.timeout.check()?;
+            if !late {
+                self.timeout.check()?;
+            }
         }
         if ready.readable && self.buffering() {
             self.fill_input(need_input)?;
@@ -1057,6 +1065,79 @@ mod tests {
                 io::ErrorKind::TimedOut,
                 "{who:?} {secs}: {error}"
             );
+        }
+    }
+
+    /// A peer whose data another thread hands over. This process is stopped for
+    /// `stop` in its first wait, and the data is there after `waits` waits.
+    struct HandedOver {
+        clock: Rc<std::cell::Cell<Duration>>,
+        stop: Duration,
+        waits: u32,
+    }
+
+    impl Transport for HandedOver {
+        fn try_read(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
+            Ok((self.waits == 0).then(|| {
+                buf[0] = b'x';
+                1
+            }))
+        }
+
+        fn try_write(&mut self, _: &[u8]) -> io::Result<Option<usize>> {
+            Ok(None)
+        }
+
+        fn wait(
+            &mut self,
+            _: bool,
+            _: bool,
+            timeout: Option<Duration>,
+        ) -> io::Result<fast_io::transport::Readiness> {
+            let bound = timeout.expect("--timeout bounds every wait");
+            let took = bound.max(std::mem::take(&mut self.stop));
+            self.clock.set(self.clock.get() + took);
+            self.waits -= 1;
+            Ok(fast_io::transport::Readiness {
+                readable: self.waits == 0,
+                writable: false,
+            })
+        }
+    }
+
+    /// WHY: over `ssh://` and QUIC a thread or process of our own hands the peer's
+    /// data over. After a stop it may run later than the transfer, which then
+    /// finds nothing and a clock far beyond `--timeout`. The copy must go on: the
+    /// data is there a moment later. A peer that is silent after that is gone.
+    #[test]
+    fn the_first_wait_after_a_stop_does_not_judge_the_time() {
+        for (waits, goes_on) in [(2, true), (3, false)] {
+            let offset = Rc::new(std::cell::Cell::new(Duration::ZERO));
+            let base = std::time::Instant::now();
+            let reading = Rc::clone(&offset);
+            let mut timeout =
+                IoTimeout::with_clock(Some(5), "sender", Rc::new(move || base + reading.get()));
+            timeout.mark_input();
+            let core = Core::new(
+                Box::new(HandedOver {
+                    clock: offset,
+                    stop: Duration::from_secs(20),
+                    waits,
+                }),
+                Vec::new(),
+                timeout,
+            );
+            Core::start_buffering(&core, Arc::new(AtomicU64::new(0)));
+
+            let read = CoreReader::new(&core).read_exact(&mut [0u8; 1]);
+
+            match read {
+                Ok(()) => assert!(goes_on, "{waits} waits"),
+                Err(error) => {
+                    assert!(!goes_on, "{waits} waits: {error}");
+                    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+                }
+            }
         }
     }
 
