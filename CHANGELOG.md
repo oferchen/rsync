@@ -146,6 +146,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 
 - Windows: a push, or a pull from an oc-rsync server on Windows, no longer risks sending wrong bytes for a file of 1 MiB or more, with exit 0. The fault was found by reading the code: a read could take the completion of an earlier read for its own. The sender now reads files on Windows as on every other platform (#9823)
 - Windows: after a write error the receiver waits for its other writes to end. After five seconds it reused their memory, although Windows could still read it (#9823)
+- A push with `--bwlimit` to an oc-rsync server writes to the destination. The server took the option for the destination: on macOS the files went into a new directory named after it, such as `--bwlimit=500`, exit 0. On Linux the copy failed with exit 12 and wrote nothing (#7160)
 - `--remove-source-files` and `--remove-sent-files` no longer delete files of another directory when the source directory is replaced, or a symlink to it is re-pointed, during the run. (#7581, #9243, #9251, #9370)
 - With both options a source file is removed only if it is still the file that was copied, by device and inode number; otherwise it stays, with exit 23. rsync 3.5.2 compares size and time only. On FUSE size and time still decide, and some network filesystems may keep every source file (#9243)
 - An empty `--files-from` list copies nothing, as in rsync 3.5.2. The whole source directory was copied, and with `--remove-source-files` files that nobody listed were deleted (#9175)
