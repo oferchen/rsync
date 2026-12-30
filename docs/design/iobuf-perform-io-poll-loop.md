@@ -12,6 +12,8 @@ Built, by the steps of section 9:
   of the daemon, a connect program and `host::module` over a remote shell; and for
   a client over a remote shell.
 - Step 6.
+- Step 7, the keepalive from the wait. The time of the last output is kept in the
+  core for it; the explicit call sites stay.
 
 Not built: the embedded and the async SSH client, a daemon started over a remote
 shell, QUIC on the client, Windows, and a daemon sender with `--zero-copy`. They

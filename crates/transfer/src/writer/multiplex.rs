@@ -157,7 +157,18 @@ impl MuxOut {
         let Some(lull) = self.allowed_lull else {
             return Ok(());
         };
-        if self.has_pending() || !self.last_io_out.lull_passed(lull) {
+        if self.last_io_out.lull_passed(lull) {
+            self.queue_keepalive()?;
+        }
+        Ok(())
+    }
+
+    /// Queues an empty `MSG_DATA` keepalive if nothing is queued. The caller has
+    /// found that one is due.
+    ///
+    /// upstream: io.c queue_keepalive()
+    pub(crate) fn queue_keepalive(&mut self) -> io::Result<()> {
+        if self.has_pending() {
             return Ok(());
         }
         let header = MessageHeader::new(MessageCode::Data, 0)

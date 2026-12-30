@@ -31,6 +31,9 @@ pub(crate) struct IoTimeout {
     /// The last transfer I/O; `None` until the first I/O or the first
     /// empty wait (upstream: io.c:260-261 `if (!last_io_in) last_io_in = t`).
     last_io: Option<Instant>,
+    /// The last transfer output; `None` before the first, which counts as long
+    /// ago (upstream: io.c:116 `last_io_out` starts at 0).
+    last_output: Option<Instant>,
 }
 
 impl IoTimeout {
@@ -48,6 +51,7 @@ impl IoTimeout {
             fork_point: None,
             clock,
             last_io: None,
+            last_output: None,
         }
     }
 
@@ -84,6 +88,13 @@ impl IoTimeout {
         }
     }
 
+    /// Whether the receiving side has passed the point where rsync's forks.
+    pub(crate) fn forked(&self) -> bool {
+        self.fork_point
+            .as_ref()
+            .is_some_and(|point| point.total_read_at_fork().is_some())
+    }
+
     /// How long one wait may last: `ceil(timeout / 2)`, at most a minute, or
     /// unbounded with no timeout, where upstream's wake-ups do nothing
     /// (upstream: io.c:1402-1406 set_io_timeout(), io.c:149 poll_timeout_ms()).
@@ -94,12 +105,31 @@ impl IoTimeout {
         })
     }
 
-    /// Records transfer I/O (upstream: io.c:998 `last_io_in`, io.c:1046
-    /// `last_io_out`).
-    pub(crate) fn mark_io(&mut self) {
+    /// Records transfer input (upstream: io.c:998 `last_io_in`).
+    pub(crate) fn mark_input(&mut self) {
         if self.limit().is_some() {
-            self.last_io = Some((self.clock)());
+            self.last_io = Some(self.now());
         }
+    }
+
+    /// Records transfer output (upstream: io.c:1046 `last_io_out`).
+    pub(crate) fn mark_output(&mut self) {
+        if self.limit().is_some() {
+            self.last_io = Some(self.now());
+            self.last_output = self.last_io;
+        }
+    }
+
+    /// Whether a keepalive is due: nothing has been written for half the
+    /// timeout, rounded up. Never without a timeout.
+    ///
+    /// upstream: io.c maybe_send_keepalive() `now - last_io_out >= allowed_lull`
+    pub(crate) fn keepalive_is_due(&self) -> bool {
+        self.limit().is_some_and(|limit| {
+            let lull = Duration::from_secs(limit.as_secs().div_ceil(2));
+            self.last_output
+                .is_none_or(|at| self.now().saturating_duration_since(at) >= lull)
+        })
     }
 
     /// Called when a wait ended with nothing ready: fails once the connection
@@ -127,11 +157,7 @@ impl IoTimeout {
     }
 
     fn expired(&self, idle: Duration) -> io::Error {
-        let forked = self
-            .fork_point
-            .as_ref()
-            .is_some_and(|point| point.total_read_at_fork().is_some());
-        let who = if forked { "generator" } else { self.who };
+        let who = if self.forked() { "generator" } else { self.who };
         io::Error::new(
             io::ErrorKind::TimedOut,
             format!(
@@ -214,7 +240,7 @@ mod tests {
         timeout.check().unwrap();
         offset.set(Duration::from_secs(2));
         timeout.check().unwrap();
-        timeout.mark_io();
+        timeout.mark_input();
         offset.set(Duration::from_secs(3));
         timeout.check().unwrap();
         offset.set(Duration::from_secs(4));
@@ -224,6 +250,25 @@ mod tests {
             err.to_string(),
             "[Receiver] io timeout after 2 seconds -- exiting"
         );
+    }
+
+    /// WHY: a keepalive tells the peer that this side is there, so only what was
+    /// written counts for it. Input must not put it off: the peer that sends
+    /// would hear nothing for too long and give up. An adopted timeout sets the
+    /// time, too, and without a timeout no frame is ever added to the stream.
+    #[test]
+    fn a_keepalive_is_due_half_the_timeout_after_the_last_output() {
+        let (clock, offset) = fake_clock();
+        let mut timeout = IoTimeout::with_clock(None, "sender", clock);
+        assert!(!timeout.keepalive_is_due(), "no timeout");
+        timeout.shared_limit().store(5, Ordering::Relaxed);
+        assert!(timeout.keepalive_is_due(), "nothing written yet");
+        timeout.mark_output();
+        offset.set(Duration::from_millis(2_999));
+        timeout.mark_input();
+        assert!(!timeout.keepalive_is_due());
+        offset.set(Duration::from_secs(3));
+        assert!(timeout.keepalive_is_due());
     }
 
     /// WHY: without `--timeout` an idle connection is never declared dead.

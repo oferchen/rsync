@@ -81,10 +81,11 @@ pub(crate) struct Core<'a> {
     /// Where the size of the backlog is shown when a write may add to it instead
     /// of waiting; `None` where writes wait.
     unsent: Option<Arc<AtomicUsize>>,
-    /// Whether a read that needed input may queue a keepalive on `mux`; only
-    /// the sending side's reads do (upstream: io.c:1762 returns for a process
-    /// that is not yet sender, receiver or generator, and a forked
-    /// receiver's output goes to its generator, not the peer).
+    /// Whether this is the sending side. Its reads may queue a keepalive on `mux`
+    /// after each input, those of the receiving side only while no input comes
+    /// (upstream: io.c:1762 returns for a process that is not yet sender, receiver
+    /// or generator, and a forked receiver's output goes to its generator, not
+    /// the peer).
     keepalive_on_read: bool,
 }
 
@@ -361,7 +362,7 @@ impl<'a> Core<'a> {
             Some(n) => n,
         };
         if self.buffering() {
-            self.timeout.mark_io();
+            self.timeout.mark_output();
         }
         if let Some(counter) = &self.write_counter {
             counter.fetch_add(n as u64, Ordering::Relaxed);
@@ -518,6 +519,10 @@ impl<'a> Core<'a> {
     /// (io.c:316, io.c:393). A wait that ends with nothing ready checks
     /// `--timeout` (upstream: io.c:934, io.c:341).
     ///
+    /// Such a wait queues a keepalive first, but only with `need_input`: a wait
+    /// for room can come from inside a write of the multiplex buffer. Upstream
+    /// passes the same condition to check_timeout() (io.c:934).
+    ///
     /// Output that the bandwidth limit holds back waits for its time in place of
     /// room, and the input is still read. upstream: io.c sleep_for_bwlimit()
     /// sleeps in select() without a descriptor; perform_io() then reads input and
@@ -564,12 +569,40 @@ impl<'a> Core<'a> {
             crate::shared::check_shutdown()?;
         }
         if owed.is_none() && !ready.readable && !ready.writable {
+            if need_input {
+                self.queue_keepalive()?;
+            }
             self.timeout.check()?;
         }
         if ready.readable && self.buffering() {
             self.fill_input(need_input)?;
         }
         self.check_stop_time()
+    }
+
+    /// Queues a keepalive if one is due, for a side that waits for input. The
+    /// read that waits writes it out before it waits again, and that counts as
+    /// output. So `--timeout` does not end a side whose peer is silent but still
+    /// takes keepalives, such as the receiver of a file whose sender is paused.
+    ///
+    /// upstream: io.c check_timeout() calls maybe_send_keepalive() before it looks
+    /// at the time. There the receiving side sends none before it forks, and
+    /// queue_keepalive() none behind output that still waits to leave.
+    ///
+    /// A run that has failed sends none, unlike upstream's: what is left is the
+    /// wait for the peer's exit, and that has to end.
+    fn queue_keepalive(&mut self) -> io::Result<()> {
+        let sends = self.keepalive_on_read || self.timeout.forked();
+        if sends
+            && self.buffering()
+            && !self.closing
+            && self.backlog.is_empty()
+            && self.timeout.keepalive_is_due()
+            && let Some(mux) = &self.mux
+        {
+            mux.borrow_mut().queue_keepalive()?;
+        }
+        Ok(())
     }
 
     /// Counts and timestamps buffered-mode input; raw reads are neither
@@ -579,7 +612,7 @@ impl<'a> Core<'a> {
     fn count_read(&mut self, n: usize, needed: bool) -> io::Result<()> {
         if let Some(counter) = &self.read_counter {
             counter.fetch_add(n as u64, Ordering::Relaxed);
-            self.timeout.mark_io();
+            self.timeout.mark_input();
             if needed
                 && self.keepalive_on_read
                 && let Some(mux) = &self.mux
@@ -882,6 +915,148 @@ mod tests {
                 "[sender] io timeout after 6 seconds -- exiting"
             );
             assert_eq!(*bounds.borrow(), vec![Some(Duration::from_secs(3)); 3]);
+        }
+    }
+
+    /// A peer that sends nothing and takes output while it has room. Every wait
+    /// lasts as long as it may, on the clock of the test.
+    struct QuietPeer {
+        clock: Rc<std::cell::Cell<Duration>>,
+        room: bool,
+        taken: Rc<RefCell<Vec<u8>>>,
+        waits: u32,
+    }
+
+    /// The wait of a [`QuietPeer`] that brings input at last, so that a test ends.
+    const LAST_WAIT: u32 = 100;
+
+    impl Transport for QuietPeer {
+        fn try_read(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
+            Ok((self.waits >= LAST_WAIT).then(|| {
+                buf[0] = b'x';
+                1
+            }))
+        }
+
+        fn try_write(&mut self, buf: &[u8]) -> io::Result<Option<usize>> {
+            if !self.room {
+                return Ok(None);
+            }
+            self.taken.borrow_mut().extend_from_slice(buf);
+            Ok(Some(buf.len()))
+        }
+
+        fn wait(
+            &mut self,
+            _: bool,
+            _: bool,
+            timeout: Option<Duration>,
+        ) -> io::Result<fast_io::transport::Readiness> {
+            self.waits += 1;
+            let bound = timeout.expect("--timeout bounds every wait");
+            self.clock.set(self.clock.get() + bound);
+            Ok(fast_io::transport::Readiness {
+                readable: self.waits >= LAST_WAIT,
+                writable: false,
+            })
+        }
+    }
+
+    /// Who waits for the input of a [`QuietPeer`].
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Waiting {
+        Sender,
+        ReceiverBeforeTheFork,
+        ReceiverAfterTheFork,
+        AfterAFailure,
+    }
+
+    /// One read under `--timeout=secs`: its result and what the peer has taken.
+    fn read_from_a_quiet_peer(who: Waiting, secs: u64, room: bool) -> (io::Result<()>, Vec<u8>) {
+        let offset = Rc::new(std::cell::Cell::new(Duration::ZERO));
+        let base = std::time::Instant::now();
+        let reading = Rc::clone(&offset);
+        let taken = Rc::new(RefCell::new(Vec::new()));
+        let core = Core::new(
+            Box::new(QuietPeer {
+                clock: offset,
+                room,
+                taken: Rc::clone(&taken),
+                waits: 0,
+            }),
+            Vec::new(),
+            IoTimeout::with_clock(
+                Some(secs),
+                "Receiver",
+                Rc::new(move || base + reading.get()),
+            ),
+        );
+        Core::start_buffering(&core, Arc::new(AtomicU64::new(0)));
+        let mux = crate::writer::multiplex::MultiplexWriter::new(CoreWriter::new(&core));
+        Core::attach_mux(&core, mux.shared_out());
+        if who == Waiting::Sender {
+            Core::keepalive_on_read(&core);
+        } else {
+            Core::keep_output(&core, Arc::new(AtomicUsize::new(0)));
+            let point = Arc::new(ForkPoint::default());
+            Core::name_timeout_after_fork(&core, Arc::clone(&point));
+            if who != Waiting::ReceiverBeforeTheFork {
+                point.mark(0);
+            }
+        }
+        if who == Waiting::AfterAFailure {
+            Core::begin_exit(&core);
+        }
+        let read = CoreReader::new(&core).read_exact(&mut [0u8; 1]);
+        let taken = taken.borrow().clone();
+        (read, taken)
+    }
+
+    /// An empty `MSG_DATA` frame.
+    const KEEPALIVE: [u8; 4] = [0, 0, 0, 7];
+
+    /// WHY: a user pauses a push with Ctrl-Z and goes on later, or the other side
+    /// is busy for longer than `--timeout`. rsync's receiving side sends
+    /// keepalives meanwhile and counts them, so the copy finishes. A side that
+    /// counts only what the peer sends would end it and lose the file.
+    ///
+    /// One frame leaves in every half of the timeout, for as long as it takes.
+    #[test]
+    fn a_silent_peer_that_takes_keepalives_does_not_end_the_wait() {
+        for who in [Waiting::Sender, Waiting::ReceiverAfterTheFork] {
+            for secs in [2, 5, 60] {
+                let (read, taken) = read_from_a_quiet_peer(who, secs, true);
+                read.unwrap_or_else(|error| panic!("{who:?} {secs}: {error}"));
+                assert_eq!(
+                    taken,
+                    KEEPALIVE.repeat(LAST_WAIT as usize - 1),
+                    "{who:?} {secs}"
+                );
+            }
+        }
+    }
+
+    /// WHY: the timeout is what ends a run whose peer is gone. A keepalive counts
+    /// only once the connection has taken it, not when it is queued. Before the
+    /// fork rsync's receiving side sends none, and a run that has failed only
+    /// waits for the peer's exit. `--timeout=1` leaves no time for a keepalive.
+    #[test]
+    fn a_wait_without_a_keepalive_taken_ends_at_the_timeout() {
+        for (who, secs, room) in [
+            (Waiting::Sender, 5, false),
+            (Waiting::ReceiverAfterTheFork, 5, false),
+            (Waiting::ReceiverBeforeTheFork, 5, true),
+            (Waiting::AfterAFailure, 5, true),
+            (Waiting::Sender, 1, true),
+            (Waiting::ReceiverAfterTheFork, 1, true),
+        ] {
+            let (read, _) = read_from_a_quiet_peer(who, secs, room);
+            let error = read.expect_err("only the timeout ends this wait");
+            assert_eq!(
+                error.kind(),
+                io::ErrorKind::TimedOut,
+                "{who:?} {secs}: {error}"
+            );
         }
     }
 
