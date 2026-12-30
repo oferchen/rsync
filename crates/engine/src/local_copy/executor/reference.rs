@@ -335,10 +335,10 @@ fn basis_attrs_unchanged(
     {
         use std::os::unix::fs::MetadataExt;
 
-        if options.owner() && source_meta.uid() != basis_meta.uid() {
-            return false;
-        }
-        if options.group() && source_meta.gid() != basis_meta.gid() {
+        // upstream: generator.c ownership_differs()
+        if options.changes_owner(Some(source_meta.uid()), Some(basis_meta.uid()))
+            || options.changes_group(Some(source_meta.gid()), Some(basis_meta.gid()))
+        {
             return false;
         }
         // upstream: generator.c:587 - xattrs_differ() demotes to match_level 2,

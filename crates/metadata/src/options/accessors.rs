@@ -93,6 +93,34 @@ impl MetadataOptions {
         self.super_mode.unwrap_or_else(crate::am_root)
     }
 
+    /// Whether the receiver gives files any owner and group: as root, or with
+    /// `--fake-super`, which records them.
+    ///
+    /// upstream: `am_root != 0`; `--fake-super` makes it -1 (options.c)
+    #[must_use]
+    pub fn acts_as_root(&self) -> bool {
+        self.fake_super || self.am_root()
+    }
+
+    /// Whether an entry with the owner `found` gets another one, when the source
+    /// has `uid`. See [`crate::owner_changes`].
+    #[must_use]
+    pub fn changes_owner(&self, uid: Option<u32>, found: Option<u32>) -> bool {
+        let wanted = self
+            .owner_override
+            .or_else(|| uid.filter(|_| self.preserve_owner));
+        crate::owner_changes(wanted, found, self.acts_as_root())
+    }
+
+    /// [`Self::changes_owner`] for the group. See [`crate::group_changes`].
+    #[must_use]
+    pub fn changes_group(&self, gid: Option<u32>, found: Option<u32>) -> bool {
+        let wanted = self
+            .group_override
+            .or_else(|| gid.filter(|_| self.preserve_group));
+        crate::group_changes(wanted, found, self.acts_as_root())
+    }
+
     /// Reports the configured ownership override if any.
     pub const fn owner_override(&self) -> Option<u32> {
         self.owner_override
