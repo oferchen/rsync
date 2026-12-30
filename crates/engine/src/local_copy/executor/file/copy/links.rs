@@ -118,11 +118,8 @@ pub(super) fn process_links(
         ignore_times_enabled,
         checksum_enabled,
     )?;
-    // upstream: generator.c try_dests_reg() - a destination that is the basis
-    // file already is not linked again; it is then up to date by itself.
-    let link_dest_basis = link_dest_basis.filter(|basis| {
-        !(destination_previously_existed && is_already_hardlinked(destination, basis))
-    });
+    let mut is_basis_already = false;
+    let mut basis_to_link = None;
     if let Some(link_target) = link_dest_basis {
         // upstream: generator.c:1110-1235 try_dests_reg() - a LINK_DEST candidate
         // that passes the quick-check (data matches) is hard-linked only when its
@@ -156,6 +153,16 @@ pub(super) fn process_links(
             });
         }
 
+        // upstream: generator.c try_dests_reg() - a destination that is the
+        // basis file already ends the search with -1. It is not linked again and
+        // is found up to date below, as without --link-dest.
+        is_basis_already =
+            destination_previously_existed && is_already_hardlinked(destination, &link_target);
+        if !is_basis_already {
+            basis_to_link = Some((link_target, attrs_match));
+        }
+    }
+    if let Some((link_target, attrs_match)) = basis_to_link {
         // match_level 3 (Unix): data and attributes both match - hard-link the
         // basis. Non-Unix: hard-link and reapply metadata below.
         let mut attempted_commit = false;
@@ -671,7 +678,8 @@ pub(super) fn process_links(
     }
 
     // 3. reference directory lookup
-    if !context.reference_directories().is_empty()
+    if !is_basis_already
+        && !context.reference_directories().is_empty()
         && !record_path.as_os_str().is_empty()
         && let Some(decision) = find_reference_action(
             context,

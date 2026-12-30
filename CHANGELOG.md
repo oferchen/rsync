@@ -1043,6 +1043,7 @@ user-facing work; consult the linked PRs for full detail.
 
 ### Performance
 
+- A second local copy with `--link-dest` leaves the files alone that are linked to the basis already. It removed and linked each one again, so a file was missing for a moment, and `-ii` showed `hf` instead of `.f` (#9901)
 - **Engine/delta**: small-transfer fast path for the delete pass (`DML-4`) (#6550) and incremental destination filter stack for the delete pass (#6213)
 - **Engine/delta**: gate spill zstd on compressibility to cut round-trip CPU (#6537)
 - **Engine/delta**: parallelize local-copy delta basis-signature generation (#6182) with bounded-memory parallel signature generation (#6176)
