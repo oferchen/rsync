@@ -8,6 +8,8 @@
     python windows_copy_compare.py dedup NAME=EXE...
     python windows_copy_compare.py readonly NAME=EXE...
     python windows_copy_compare.py mounts NAME=EXE...
+    python windows_copy_compare.py linkdest NAME=EXE...
+    python windows_copy_compare.py loops
 
 `table` copies one file of each kind and prints what the copy is like. `speed`
 runs the builds in turn and compares each with the first one; a build with the
@@ -16,7 +18,8 @@ gate. `volumes` copies to other file systems, to a share and over an existing
 file. `create` creates files relative to an open directory with each attribute.
 `mounts` copies into a destination with a mounted folder, with a mount point
 made by hand and with a junction; the names `robocopy` and `msys` stand for
-those programs. Temporary, not for master.
+those programs. `linkdest` prints what a second run with --link-dest shows.
+`loops` times ways to copy 200 files of 4 MiB. Temporary, not for master.
 """
 
 import ctypes
@@ -567,11 +570,22 @@ def mounts(builds):
         "junction": (outside, lambda sub: mount_by_hand(sub, f"\\??\\{outside}")),
     }
     makers(root, kinds, volume)
-    source = root / "src"
-    (source / "sub").mkdir(parents=True)
-    (source / "sub" / "new").write_bytes(b"new")
+    sources = {"with sub": root / "src", "without sub": root / "bare"}
+    (sources["with sub"] / "sub").mkdir(parents=True)
+    (sources["with sub"] / "sub" / "new").write_bytes(b"new")
+    sources["without sub"].mkdir()
+    (sources["without sub"] / "f").write_bytes(b"f")
+    delete = ["--delete", "--exclude=System*"]
     number = 0
-    for options in (["-r"], ["-rK"], ["-rK", "--delete", "--exclude=System*"]):
+    for options, source_name in (
+        (["-r"], "with sub"),
+        (["-rK"], "with sub"),
+        (["-r", *delete], "with sub"),
+        (["-rK", *delete], "with sub"),
+        (["-r", *delete], "without sub"),
+        (["-rK", *delete], "without sub"),
+    ):
+        source = sources[source_name]
         for kind, (behind, make) in kinds.items():
             for name, exe in builds:
                 if name == "robocopy" and options != ["-r"]:
@@ -597,22 +611,114 @@ def mounts(builds):
                 still = "gone" if not os.path.lexists(sub) else "a link or mount" if os.lstat(sub).st_reparse_tag else "a directory"
                 said = "" if name == "robocopy" else " ".join(done.stderr.split())[:200]
                 print(
-                    f"mounts | {' '.join(options)} | {kind} | {name} | exit {done.returncode}, "
-                    f"{'LEFT the destination' if left else 'stayed inside'}, behind it: {there}, "
+                    f"mounts | {' '.join(options)}, source {source_name} | {kind} | {name} | exit {done.returncode}, "
+                    f"{'CHANGED behind the mount' if left else 'nothing changed behind it'}, behind it: {there}, "
                     f"sub is {still}, said: {said}",
                     flush=True,
                 )
 
 
+def linkdest(builds):
+    """What the first and the second run with --link-dest print."""
+    root = Path(tempfile.mkdtemp(prefix="link", dir=os.environ["RUNNER_TEMP"]))
+    for number, options in enumerate((["-rti"], ["-rtii"], ["-rtvv"], ["-rtH", "-ii"], ["-rt", "--stats"])):
+        for name, exe in builds:
+            base = root / f"{number}{name}"
+            (base / "src" / "d").mkdir(parents=True)
+            (base / "src" / "d" / "f").write_bytes(b"f")
+            os.link(base / "src" / "d" / "f", base / "src" / "d" / "g")
+            for leaf, args in (
+                ("basis", [options[0].rstrip("iv"), "src/", "basis/"]),
+                ("first", [*options, "--link-dest=../basis", "src/", "dest/"]),
+                ("second", [*options, "--link-dest=../basis", "src/", "dest/"]),
+            ):
+                done = subprocess.run([exe, *args], cwd=base, capture_output=True, text=True, errors="replace")
+                if leaf == "basis":
+                    continue
+                shown = " / ".join(line for line in (done.stdout + done.stderr).splitlines() if line.strip())
+                names = [os.stat(base / at / "d" / "f").st_ino for at in ("basis", "dest")]
+                print(
+                    f"linkdest | {' '.join(options)} | {leaf} run | {name} | exit {done.returncode}, "
+                    f"one file {names[0] == names[1]} | {shown[:900]}",
+                    flush=True,
+                )
+
+
+def loops():
+    """Ways to copy 200 files of 4 MiB: the size of a write, and space reserved before the first."""
+    K.CreateFileW.restype = wintypes.HANDLE
+    K.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p] + [wintypes.DWORD] * 2 + [wintypes.HANDLE]
+    K.CloseHandle.argtypes = [wintypes.HANDLE]
+    for call in (K.ReadFile, K.WriteFile):
+        call.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+    K.SetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    K.CopyFileExW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR] + [ctypes.c_void_p] * 3 + [wintypes.DWORD]
+    root = Path(tempfile.mkdtemp(prefix="loop", dir=os.environ["RUNNER_TEMP"]))
+    size, count = 4 << 20, 200
+    (root / "src").mkdir()
+    block = os.urandom(size)
+    for index in range(count):
+        (root / "src" / f"f{index}").write_bytes(block)
+
+    def need(done):
+        if not done:
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def opened(path, access, disposition):
+        handle = K.CreateFileW(str(path), access, 7, None, disposition, 0, None)
+        need(handle != wintypes.HANDLE(-1).value)
+        return handle
+
+    def looped(chunk, reserve):
+        buffer, moved = ctypes.create_string_buffer(chunk), wintypes.DWORD()
+
+        def copy(source, target):
+            reader, writer = opened(source, 0x80000000, 3), opened(target, 0x40000000, 1)
+            if reserve:
+                # FileAllocationInfo: the space, not the length.
+                need(K.SetFileInformationByHandle(writer, 5, ctypes.byref(ctypes.c_longlong(size)), 8))
+            while True:
+                need(K.ReadFile(reader, buffer, chunk, ctypes.byref(moved), None))
+                if not moved.value:
+                    break
+                need(K.WriteFile(writer, buffer, moved.value, ctypes.byref(moved), None))
+            K.CloseHandle(reader)
+            K.CloseHandle(writer)
+
+        return copy
+
+    ways = {"CopyFileExW": lambda source, target: need(K.CopyFileExW(str(source), str(target), None, None, None, 0))}
+    for chunk in (128 << 10, 256 << 10, 1 << 20, 4 << 20):
+        for reserve in (False, True):
+            ways[f"{chunk >> 10} KiB{', reserved' if reserve else ''}"] = looped(chunk, reserve)
+    taken = {way: [] for way in ways}
+    names = list(ways)
+    for turn in range(-1, 2 * len(names)):
+        shift = turn % len(names)
+        order = names[shift:] + names[:shift]
+        if turn // len(names) % 2:
+            order.reverse()
+        for way in order:
+            (root / "dst").mkdir()
+            started = time.perf_counter()
+            for index in range(count):
+                ways[way](root / "src" / f"f{index}", root / "dst" / f"f{index}")
+            took = time.perf_counter() - started
+            shutil.rmtree(root / "dst")
+            if turn >= 0:
+                taken[way].append(took)
+    for way, times in taken.items():
+        low, high = interval(times)
+        print(f"loops | {way} | median {statistics.median(times) * 1000:.1f} ms ({low * 1000:.1f} to {high * 1000:.1f})", flush=True)
+
+
 GATE = 0.03
-REPEATS = 5
 
 
-def timed(exe, args, root, repeats=1):
+def timed(exe, args, root):
     started = time.perf_counter()
-    for _ in range(repeats):
-        subprocess.run([exe, *args], cwd=root, check=True)
-    return (time.perf_counter() - started) / repeats
+    subprocess.run([exe, *args], cwd=root, check=True)
+    return time.perf_counter() - started
 
 
 def sized(root, label, count, size):
@@ -633,29 +739,54 @@ def sized(root, label, count, size):
     return measure
 
 
-def deep(root, depth):
-    """1,000 files of 1 to 3 bytes in the deepest of `depth` directories, copied anew and again."""
+CASES = (
+    ("new files", "unchanged", [], "dest"),
+    ("--link-dest, new destination", "--link-dest, unchanged", ["--link-dest=../dest"], "linked"),
+    ("-K, new files, link inside", "-K, unchanged, link inside", ["-K"], "inside"),
+)
+
+
+def deep_source(root, depth, count):
+    """`count` small files in the deepest of `depth` directories."""
     directory = root.joinpath("src", *(f"d{level}" for level in range(depth)))
     directory.mkdir(parents=True)
-    for index in range(1000):
+    for index in range(count):
         (directory / f"f{index}").write_text(str(index))
-    cases = (
-        ("new files", "unchanged", [], "dest"),
-        ("--link-dest, new destination", "--link-dest, unchanged", ["--link-dest=../dest"], "linked"),
-        ("-K, new files, link inside", "-K, unchanged, link inside", ["-K"], "inside"),
-    )
+
+
+def link_inside(root):
+    (root / "inside" / "real").mkdir(parents=True)
+    os.symlink("real", root / "inside" / "d0", target_is_directory=True)
+
+
+def deep(root, depth):
+    """1,000 files copied anew."""
+    deep_source(root, depth, 1000)
 
     def measure(exe):
-        (root / "inside" / "real").mkdir(parents=True)
-        os.symlink("real", root / "inside" / "d0", target_is_directory=True)
+        link_inside(root)
         took = {}
-        for first, again, options, dest in cases:
-            args = ["-rt", *options, "src/", f"{dest}/"]
-            took[f"depth {depth} | {first}"] = timed(exe, args, root)
-            took[f"depth {depth} | {again}"] = timed(exe, args, root, REPEATS)
-        for *_, dest in cases:
+        for first, _, options, dest in CASES:
+            took[f"depth {depth} | {first}"] = timed(exe, ["-rt", *options, "src/", f"{dest}/"], root)
+        for *_, dest in CASES:
             shutil.rmtree(root / dest)
         return took
+
+    return measure
+
+
+def unchanged(root, depth, exe):
+    """10,000 files that are there already; `exe` copies them once."""
+    deep_source(root, depth, 10_000)
+    link_inside(root)
+    for _, _, options, dest in CASES:
+        timed(exe, ["-rt", *options, "src/", f"{dest}/"], root)
+
+    def measure(exe):
+        return {
+            f"depth {depth} | {again}, 10,000 files": timed(exe, ["-rt", *options, "src/", f"{dest}/"], root)
+            for _, again, options, dest in CASES
+        }
 
     return measure
 
@@ -695,21 +826,25 @@ def compare(label, builds, taken):
 
 
 def speed(rounds, builds):
-    """Every build has each place in the order equally often when `rounds` is a multiple of twice their number."""
+    """The unchanged trees take twice the `rounds`.
+
+    Every build has each place in the order equally often when `rounds` is a multiple of twice their number.
+    """
     if "control" not in dict(builds):
         raise SystemExit("speed needs a build with the name control")
     root = Path(tempfile.mkdtemp(prefix="speed", dir=os.environ["RUNNER_TEMP"]))
-    workloads = [lambda depth=depth: deep(root, depth) for depth in (1, 5, 10)]
+    workloads = [(lambda depth=depth: unchanged(root, depth, builds[0][1]), 2 * rounds) for depth in (1, 5, 10)]
+    workloads += [(lambda depth=depth: deep(root, depth), rounds) for depth in (1, 5, 10)]
     workloads += [
-        lambda: sized(root, "10,000 x 4 KiB", 10_000, 4096),
-        lambda: sized(root, "200 x 4 MiB", 200, 4 << 20),
-        lambda: sized(root, "1 x 1 GiB", 1, 1 << 30),
+        (lambda: sized(root, "10,000 x 4 KiB", 10_000, 4096), rounds),
+        (lambda: sized(root, "200 x 4 MiB", 200, 4 << 20), rounds),
+        (lambda: sized(root, "1 x 1 GiB", 1, 1 << 30), rounds),
     ]
     missed = []
-    for workload in workloads:
+    for workload, turns in workloads:
         measure = workload()
         taken = {}
-        for turn in range(-1, rounds):
+        for turn in range(-1, turns):
             shift = turn % len(builds)
             order = builds[shift:] + builds[:shift]
             if turn // len(builds) % 2:
@@ -719,7 +854,8 @@ def speed(rounds, builds):
                     if turn >= 0:
                         taken.setdefault(label, {}).setdefault(name, []).append(took)
         missed += [label for label, times in taken.items() if not compare(label, builds, times)]
-        shutil.rmtree(root / "src")
+        for left in root.iterdir():
+            shutil.rmtree(left)
     if missed:
         raise SystemExit(f"not shown to be within {GATE:.0%}: {'; '.join(missed)}")
 
@@ -730,10 +866,10 @@ def main():
     builds = [tuple(item.split("=", 1)) for item in rest]
     if mode == "speed":
         speed(rounds, builds)
-    elif mode in ("create", "streams"):
-        {"create": create, "streams": streams}[mode]()
+    elif mode in ("create", "streams", "loops"):
+        {"create": create, "streams": streams, "loops": loops}[mode]()
     else:
-        {"table": table, "volumes": volumes, "dedup": dedup, "readonly": read_only, "mounts": mounts}[mode](builds)
+        {"table": table, "volumes": volumes, "dedup": dedup, "readonly": read_only, "mounts": mounts, "linkdest": linkdest}[mode](builds)
 
 
 main()

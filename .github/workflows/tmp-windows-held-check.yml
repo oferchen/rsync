@@ -46,6 +46,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo clippy --locked --workspace --all-features --no-deps -- -D warnings
 
+      - name: Build the program for the tests that run it
+        if: ${{ !cancelled() }}
+        run: cargo build --locked -p bin --bin oc-rsync
+
       - name: Tests in the crates
         if: ${{ !cancelled() }}
         run: |
@@ -131,6 +135,16 @@ jobs:
           C:\msys64\usr\bin\rsync.exe --version | Select-Object -First 1
           C:\msys64\usr\bin\uname.exe -a
           python tools/windows_copy_compare.py mounts "msys=C:\msys64\usr\bin\rsync.exe"
+
+      - name: What a second run with --link-dest prints
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: python tools/windows_copy_compare.py linkdest "msys=C:\msys64\usr\bin\rsync.exe" "base=$env:RUNNER_TEMP\base.exe" "branch=$env:RUNNER_TEMP\branch.exe"
+
+      - name: Ways to copy files of 4 MiB
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: python tools/windows_copy_compare.py loops
 
       - name: Speed, held to 3 % of the commit before the check
         if: ${{ !cancelled() }}
