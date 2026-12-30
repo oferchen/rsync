@@ -105,3 +105,52 @@ fn operator_open_create_new_follows_a_self_owned_parent_symlink() {
         "the temp must land in the symlink's target"
     );
 }
+
+/// A symlink that leads nowhere holds the name like any other entry. Followed,
+/// it puts the data of a `--temp-dir` file or of a backup at a place of the
+/// link's choice, and the rename moves the link into the destination.
+///
+/// upstream: `syscall.c` `ona_open()` answers `EEXIST` before it looks at the
+/// owner of the link.
+#[test]
+fn a_symlink_that_leads_nowhere_holds_the_name() {
+    let root = test_support::create_tempdir();
+    let outside = test_support::create_tempdir();
+    fs::create_dir(root.path().join("tmp")).expect("mkdir tmp");
+    let dest = root.path().join("tmp").join("f~");
+
+    for target in [outside.path().join("absolute"), "../relative".into()] {
+        std::os::unix::fs::symlink(&target, &dest).expect("plant symlink");
+        for create in [
+            fast_io::operator_open_create_new,
+            fast_io::operator_open_create_new_confined,
+        ] {
+            let error = create(&dest, 0o600).expect_err("the name is taken");
+            assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        }
+        assert_eq!(fs::read_link(&dest).expect("the link stays"), target);
+        fs::remove_file(&dest).expect("remove symlink");
+    }
+    assert!(!outside.path().join("absolute").exists());
+    assert!(!root.path().join("relative").exists());
+}
+
+/// A backup is made in two steps: the old one is removed, the new one is
+/// created. Another program can make a symlink at the name between them, and
+/// the old contents of the file must not go where that link leads.
+#[test]
+fn a_symlink_planted_after_the_old_backup_was_removed_is_not_followed() {
+    let root = test_support::create_tempdir();
+    let outside = test_support::create_tempdir();
+    let backup = root.path().join("f~");
+    let target = outside.path().join("f");
+    fs::write(&backup, b"older").expect("write old backup");
+
+    fast_io::operator_remove_file_confined(&backup).expect("remove old backup");
+    std::os::unix::fs::symlink(&target, &backup).expect("plant symlink");
+    let error = fast_io::operator_open_create_new_confined(&backup, 0o600)
+        .expect_err("the name is taken again");
+
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    assert!(!target.exists(), "nothing is written behind the link");
+}

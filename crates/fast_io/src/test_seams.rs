@@ -211,6 +211,25 @@ mod tests {
         operator_open_basis_read(&through_link).expect("the operator's own link is followed again");
     }
 
+    /// For an exclusive create the name is taken, whoever owns the link. The
+    /// caller's loop then tries another temporary name; `ELOOP` ended the file.
+    ///
+    /// upstream: `syscall.c` `ona_open()`
+    #[test]
+    fn an_exclusive_create_does_not_judge_the_owner_of_a_link_at_the_name() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let name = temp.path().join("alt");
+        let _owner = judge_symlink_owner("alt", foreign_uid());
+
+        for target in [temp.path().join("absent"), "absent".into()] {
+            std::os::unix::fs::symlink(&target, &name).expect("symlink");
+            let error = crate::operator_open_create_new(&name, 0o600).expect_err("name is taken");
+            assert_eq!(error.raw_os_error(), Some(libc::EEXIST));
+            std::fs::remove_file(&name).expect("remove symlink");
+        }
+        assert!(!temp.path().join("absent").exists());
+    }
+
     #[test]
     #[should_panic(expected = "already armed")]
     fn arming_a_second_override_while_one_is_live_panics() {

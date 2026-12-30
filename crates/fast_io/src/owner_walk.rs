@@ -695,6 +695,11 @@ pub(crate) fn owner_walk_open_tracked(
             }
             Err(error) => return Err(error),
         };
+        // upstream: syscall.c ona_open() - an exclusive create refuses any
+        // entry at the name, a symlink that leads nowhere included.
+        if is_last && flags.contains(OFlags::CREATE | OFlags::EXCL) {
+            return Err(io::Error::from_raw_os_error(libc::EEXIST));
+        }
 
         if stat.is_symlink() {
             // upstream: syscall.c:665 - an other-uid symlink is the attacker's
