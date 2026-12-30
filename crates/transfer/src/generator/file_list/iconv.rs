@@ -44,9 +44,6 @@ impl GeneratorContext {
         let Some(converter) = self.config.connection.iconv.clone() else {
             return;
         };
-        if converter.is_identity() {
-            return;
-        }
 
         // upstream: compat.c:801-803 - the symlink TARGET is only strict-checked
         // (and thus only a drop condition) when `sender_symlink_iconv` is set,
@@ -94,10 +91,10 @@ impl GeneratorContext {
         entry: &FileEntry,
     ) -> bool {
         let name = entry.name_bytes();
-        if converter.local_to_remote(&name).is_err() {
+        if let Err(error) = converter.local_to_remote(&name) {
             // upstream: flist.c:2094 - FERROR_XFER "cannot convert filename".
             logging::escape::eprint_terminal_line_bytes(
-                &protocol::iconv::cannot_convert_filename_message("sender", &name),
+                &protocol::iconv::cannot_convert_filename_message("sender", &name, error.fault),
             );
             return false;
         }
@@ -108,7 +105,7 @@ impl GeneratorContext {
             && let Some(target) = entry.link_target()
         {
             let target_bytes = symlink_target_bytes(target);
-            if converter.local_to_remote(&target_bytes).is_err() {
+            if let Err(error) = converter.local_to_remote(&target_bytes) {
                 // upstream: flist.c:2108 - FERROR_XFER "cannot convert symlink
                 // data for", keyed by the symlink's own path.
                 logging::escape::eprint_terminal_line_bytes(
@@ -116,6 +113,7 @@ impl GeneratorContext {
                         "sender",
                         &name,
                         &protocol::iconv::FullFname::default(),
+                        error.fault,
                     ),
                 );
                 return false;
@@ -151,9 +149,7 @@ mod drop_decision_tests {
     use protocol::iconv::FilenameConverter;
 
     /// local=UTF-8, remote=ISO-8859-1: a `あ` (U+3042) byte sequence has no
-    /// Latin-1 / windows-1252 representation, so `local_to_remote` fails
-    /// strictly. (`€` is avoided because encoding_rs maps the ISO-8859-1 label
-    /// to windows-1252, which DOES contain `€` at 0x80.)
+    /// Latin-1 representation, so `local_to_remote` fails strictly.
     fn latin1_converter() -> FilenameConverter {
         FilenameConverter::new("UTF-8", "ISO-8859-1").expect("converter builds")
     }
@@ -186,6 +182,21 @@ mod drop_decision_tests {
     fn unconvertible_name_always_dropped() {
         let conv = latin1_converter();
         let entry = FileEntry::new_file("あ".into(), 0, 0o100_644);
+        assert!(!GeneratorContext::entry_is_convertible(
+            &conv, false, &entry
+        ));
+    }
+
+    /// WHY: with equal charsets rsync still converts, and so checks, each name.
+    /// Without the check a name that is not valid goes out and the receiver
+    /// refuses it, after `--delete` has already run.
+    #[test]
+    fn equal_charsets_still_drop_an_invalid_name() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let conv = FilenameConverter::new("UTF-8", "UTF-8").expect("converter builds");
+        let name = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
+        let entry = FileEntry::new_file(name.into(), 0, 0o100_644);
         assert!(!GeneratorContext::entry_is_convertible(
             &conv, false, &entry
         ));

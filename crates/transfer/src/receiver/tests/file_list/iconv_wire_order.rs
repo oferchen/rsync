@@ -148,7 +148,7 @@ fn no_iconv_path_still_sorts_entries() {
 /// transcodes.
 #[test]
 fn identity_iconv_suppresses_reorder() {
-    let identity = protocol::iconv::FilenameConverter::identity();
+    let identity = protocol::iconv::FilenameConverter::new("UTF-8", "UTF-8").expect("converter");
     let mut config = build_no_iconv_config();
     config.connection.iconv = Some(identity);
 

@@ -7,8 +7,8 @@
 //! In upstream rsync's local-copy mode the sender and receiver share an
 //! address space but each opens its own `iconv_t` context (`rsync.c:124-146`).
 //! The destination filename is the composition of `ic_send` (LOCAL -> UTF-8
-//! wire) and `ic_recv` (UTF-8 wire -> REMOTE), which collapses to a single
-//! LOCAL -> REMOTE transcoding. The bridge from `--iconv` to the
+//! wire) and `ic_recv` (UTF-8 wire -> REMOTE), and the converter does both
+//! steps. The bridge from `--iconv` to the
 //! [`FilenameConverter`](protocol::iconv::FilenameConverter) used here lives
 //! in
 //! `IconvSetting::resolve_local_copy_converter`.
@@ -23,15 +23,14 @@
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 
-use protocol::iconv::FilenameConverter;
+use protocol::iconv::{ConversionError, ConversionSide, FilenameConverter};
 
 /// Returns the byte representation of a filename component for iconv input.
 ///
 /// Unix `OsStr` values are arbitrary byte strings (`OsStrExt::as_bytes`).
 /// On other platforms `OsStr::as_encoded_bytes` returns the WTF-8 encoding
 /// used by Rust internally. Either representation is valid input to
-/// [`encoding_rs`](https://docs.rs/encoding_rs/), which `FilenameConverter`
-/// wraps.
+/// `FilenameConverter`.
 #[inline]
 fn os_str_to_bytes(name: &OsStr) -> &[u8] {
     #[cfg(unix)]
@@ -73,9 +72,8 @@ fn bytes_to_os_string(bytes: Vec<u8>) -> OsString {
 
 /// Transcodes a single filename component using the configured converter.
 ///
-/// Returns `Cow::Borrowed` when the converter is absent, is an identity
-/// converter, or the round-trip produced bytes equal to the input. This
-/// preserves the no-allocation hot path for transfers without `--iconv`.
+/// Returns `Cow::Borrowed` when the converter is absent. This preserves the
+/// no-allocation hot path for transfers without `--iconv`.
 ///
 /// When the converter encounters bytes that cannot be represented in the
 /// target encoding, those source bytes are passed through verbatim rather
@@ -95,9 +93,6 @@ pub(crate) fn transcode_filename_component<'a>(
     let Some(converter) = converter else {
         return Cow::Borrowed(name);
     };
-    if converter.is_identity() {
-        return Cow::Borrowed(name);
-    }
 
     let bytes = os_str_to_bytes(name);
     let outcome = converter.local_to_remote_lossy(bytes);
@@ -109,48 +104,65 @@ pub(crate) fn transcode_filename_component<'a>(
             converter.remote_encoding_name(),
         );
     }
-    match outcome.output {
-        Cow::Borrowed(b) if std::ptr::eq(b, bytes) => Cow::Borrowed(name),
-        output => Cow::Owned(bytes_to_os_string(output.into_owned())),
-    }
+    Cow::Owned(bytes_to_os_string(outcome.output.into_owned()))
 }
 
-/// Reports whether `name` can be strictly transcoded LOCAL -> REMOTE under
-/// the configured converter.
+/// Checks that `name` can be strictly transcoded LOCAL -> REMOTE under the
+/// configured converter. Without a converter every name passes.
 ///
-/// Returns `true` when no converter is configured, the converter is an
-/// identity mapping, or the round-trip succeeds without loss. Returns `false`
-/// only when the converter is active and the name contains bytes that cannot
-/// be represented in the remote charset - the case upstream rsync skips.
+/// # Errors
+///
+/// Returns which side cannot convert the name, and why - the case upstream
+/// rsync skips. Equal charsets are checked too, as rsync does.
 ///
 /// # Upstream Reference
 ///
 /// - `flist.c:2073-2096` `send_file_name()` - `iconvbufs(ic_send, ..., ICB_INIT)`
 ///   uses the strict (non-`ICB_INCLUDE_BAD`) mode; a `< 0` return skips the
 ///   file rather than substituting replacement bytes.
+pub(crate) fn check_convertible(
+    name: &OsStr,
+    converter: Option<&FilenameConverter>,
+) -> Result<(), ConversionError> {
+    converter.map_or(Ok(()), |converter| {
+        converter.local_to_remote(os_str_to_bytes(name)).map(drop)
+    })
+}
+
+/// Reports whether [`check_convertible`] accepts `name`.
 #[must_use]
 pub(crate) fn name_is_convertible(name: &OsStr, converter: Option<&FilenameConverter>) -> bool {
-    match converter {
-        Some(conv) if !conv.is_identity() => conv.local_to_remote(os_str_to_bytes(name)).is_ok(),
-        _ => true,
-    }
+    check_convertible(name, converter).is_ok()
 }
 
 /// Emits the upstream `cannot convert filename` diagnostic to stderr.
 ///
-/// The `who_am_i()` role for the sending half of a local copy is `sender`, so
-/// the message is unconditionally prefixed `[sender]`. Message formatting is
-/// shared with the flist sender/receiver via
+/// `who_am_i()` is `sender` in the process that reads the source's charset and
+/// `Receiver` in the one that writes the destination's, which has not split
+/// yet. Message formatting is shared with the flist sender/receiver via
 /// [`protocol::iconv::cannot_convert_filename_message`].
+///
+/// The second process prints the name as it received it, in UTF-8.
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2093` `send_file_name()` - `rprintf(FERROR_XFER, "[%s] cannot convert
-///   filename: %s (%s)\n", who_am_i(), f_name(file, fbuf), strerror(errno))`.
-pub(crate) fn emit_cannot_convert_filename(display: &OsStr) {
+/// - `flist.c:2093` `send_file_name()` and `flist.c` `recv_file_entry()` -
+///   `rprintf(..., "[%s] cannot convert filename: %s (%s)\n", who_am_i(), ...,
+///   strerror(errno))`.
+pub(crate) fn emit_cannot_convert_filename(
+    display: &OsStr,
+    error: ConversionError,
+    converter: Option<&FilenameConverter>,
+) {
+    let name = os_str_to_bytes(display);
+    let (role, name) = match (error.side, converter) {
+        (ConversionSide::Remote, Some(converter)) => ("Receiver", converter.wire_name(name)),
+        _ => ("sender", name.to_vec()),
+    };
     logging::escape::eprint_terminal_line_bytes(&protocol::iconv::cannot_convert_filename_message(
-        "sender",
-        os_str_to_bytes(display),
+        role,
+        &name,
+        error.fault,
     ));
 }
 
@@ -166,13 +178,19 @@ mod tests {
         assert_eq!(&*out, OsStr::new("hello.txt"));
     }
 
+    /// WHY: rsync checks names between equal charsets too.
+    #[cfg(all(unix, feature = "iconv"))]
     #[test]
-    fn identity_converter_returns_borrowed() {
-        let name = OsStr::new("hello.txt");
-        let conv = FilenameConverter::identity();
-        let out = transcode_filename_component(name, Some(&conv));
-        assert!(matches!(out, Cow::Borrowed(_)));
-        assert_eq!(&*out, OsStr::new("hello.txt"));
+    fn equal_charsets_still_refuse_an_invalid_name() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let conv = FilenameConverter::new("UTF-8", "UTF-8").expect("ctor");
+        let good = OsStr::new("caf\u{e9}.txt");
+        assert_eq!(check_convertible(good, Some(&conv)), Ok(()));
+        assert_eq!(&*transcode_filename_component(good, Some(&conv)), good);
+        let error = check_convertible(OsStr::from_bytes(b"caf\xe9.txt"), Some(&conv))
+            .expect_err("not valid UTF-8");
+        assert_eq!(error.side, ConversionSide::Local);
     }
 
     #[cfg(all(unix, feature = "iconv"))]

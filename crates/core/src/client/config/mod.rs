@@ -39,6 +39,6 @@ pub use enums::{
     StrongChecksumChoice, TcpFastOpenMode, TransferTimeout,
 };
 pub use filters::{FilterRuleKind, FilterRuleSpec};
-pub use iconv::{IconvParseError, IconvSetting};
+pub use iconv::IconvSetting;
 pub use network::BindAddress;
 pub use reference::{ReferenceDirectory, ReferenceDirectoryKind};

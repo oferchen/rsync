@@ -3,14 +3,15 @@
 use std::ffi::OsStr;
 
 use core::{
-    client::{IconvParseError, IconvSetting},
+    client::IconvSetting,
     message::{Message, Role},
     rsync_error,
 };
 
 /// Resolves the iconv setting from `--iconv` and `--no-iconv` arguments.
 ///
-/// - If `spec` is `Some`, parses the charset specification.
+/// - If `spec` is `Some`, parses the charset specification. A `local_copy` also
+///   needs the charset after the comma, which a remote peer opens itself.
 /// - If `disable` is `true` and no spec is given, returns `Disabled`.
 /// - Otherwise returns `Unspecified`.
 ///
@@ -20,8 +21,9 @@ use core::{
 ///
 /// # Errors
 ///
-/// Returns a client-role `Message` for a malformed specification (exit 1), a
-/// charset that cannot be opened (exit 4), or an iconv-disabled build (exit 1).
+/// Returns a client-role `Message` for a charset that cannot be opened (exit 4,
+/// or 12 for the destination of a local copy), or an iconv-disabled build
+/// (exit 1).
 ///
 /// upstream: options.c:892 (`--iconv` is a plain string option), options.c:2515-2525
 /// (`-` clears it on the client), rsync.c:setup_iconv() (splits `LOCAL,REMOTE` and
@@ -29,26 +31,10 @@ use core::{
 pub(crate) fn resolve_iconv_setting(
     spec: Option<&OsStr>,
     disable: bool,
+    local_copy: bool,
 ) -> Result<IconvSetting, Message> {
     if let Some(value) = spec {
-        let text = value.to_string_lossy();
-        match IconvSetting::parse(text.as_ref()) {
-            Ok(setting) => accept_parsed_setting(setting),
-            Err(error) => {
-                let detail = match error {
-                    IconvParseError::EmptySpecification => {
-                        "--iconv value must not be empty".to_owned()
-                    }
-                    IconvParseError::MissingLocalCharset => {
-                        "--iconv specification is missing the local charset".to_owned()
-                    }
-                    IconvParseError::MissingRemoteCharset => {
-                        "--iconv specification is missing the remote charset".to_owned()
-                    }
-                };
-                Err(rsync_error!(1, detail).with_role(Role::Client))
-            }
-        }
+        accept_parsed_setting(IconvSetting::parse(&value.to_string_lossy()), local_copy)
     } else if disable {
         Ok(IconvSetting::Disabled)
     } else {
@@ -57,7 +43,7 @@ pub(crate) fn resolve_iconv_setting(
 }
 
 /// Accepts a parsed setting when the `iconv` feature is enabled, after
-/// checking that every charset it names can actually be opened.
+/// checking that this process can open the charsets it needs.
 ///
 /// Upstream refuses to start when `iconv_open` fails, exiting
 /// `RERR_UNSUPPORTED` (4) from `setup_iconv()` (`rsync.c:136-146`). Like the
@@ -65,12 +51,20 @@ pub(crate) fn resolve_iconv_setting(
 /// completing the transfer with filenames silently untranscoded; only the exit
 /// code differs, each matching its own upstream site.
 #[cfg(feature = "iconv")]
-fn accept_parsed_setting(setting: IconvSetting) -> Result<IconvSetting, Message> {
-    match setting.validate_charsets() {
-        Ok(()) => Ok(setting),
-        // upstream: rsync.c:139 - `exit_cleanup(RERR_UNSUPPORTED)`.
-        Err(detail) => Err(rsync_error!(4, detail).with_role(Role::Client)),
+fn accept_parsed_setting(setting: IconvSetting, local_copy: bool) -> Result<IconvSetting, Message> {
+    // upstream: rsync.c:139 - `exit_cleanup(RERR_UNSUPPORTED)`.
+    setting
+        .check_client_charset()
+        .map_err(|refusal| rsync_error!(4, refusal.to_string()).with_role(Role::Client))?;
+    // upstream: the destination's charset is opened by the second process of a
+    // local copy (pipe.c local_child()). Its exit closes the stream, and the
+    // first process ends with RERR_STREAMIO.
+    if local_copy {
+        setting
+            .check_destination_charset()
+            .map_err(|refusal| rsync_error!(12, refusal.to_string()).with_role(Role::Client))?;
     }
+    Ok(setting)
 }
 
 /// Rejects an explicit iconv setting with a hard error when the `iconv`
@@ -79,7 +73,10 @@ fn accept_parsed_setting(setting: IconvSetting) -> Result<IconvSetting, Message>
 /// upstream: options.c:1167-1169 - a build without `ICONV_OPTION` refuses
 /// `--iconv` as an unsupported option.
 #[cfg(not(feature = "iconv"))]
-fn accept_parsed_setting(_setting: IconvSetting) -> Result<IconvSetting, Message> {
+fn accept_parsed_setting(
+    _setting: IconvSetting,
+    _local_copy: bool,
+) -> Result<IconvSetting, Message> {
     Err(rsync_error!(
         1,
         "--iconv requires the iconv feature, which was disabled at build time".to_owned()
@@ -98,7 +95,7 @@ mod tests {
 
     #[test]
     fn resolve_iconv_setting_none_not_disabled() {
-        let result = resolve_iconv_setting(None, false).unwrap();
+        let result = resolve_iconv_setting(None, false, true).unwrap();
         assert_eq!(result, IconvSetting::Unspecified);
     }
 
@@ -118,7 +115,7 @@ mod tests {
     #[cfg(feature = "iconv")]
     #[test]
     fn unopenable_charset_exits_4_with_upstream_text() {
-        let error = resolve_iconv_setting(Some(&os("NOSUCHCHARSET")), false)
+        let error = resolve_iconv_setting(Some(&os("NOSUCHCHARSET")), false, true)
             .expect_err("an unopenable charset must not resolve to a setting");
 
         assert_eq!(
@@ -134,53 +131,46 @@ mod tests {
         );
     }
 
-    /// The post-comma half names the peer's charset and is validated too:
-    /// upstream reaches the same `exit_cleanup` in the peer process, and a
-    /// local copy runs both halves here.
+    /// The post-comma half names the charset of the other process. A local copy
+    /// runs both halves here and exits as upstream's first process does when
+    /// the second one is gone; with a remote peer only the peer can tell.
     #[cfg(feature = "iconv")]
     #[test]
     fn unopenable_remote_charset_is_rejected_too() {
-        let error = resolve_iconv_setting(Some(&os("UTF-8,NOSUCHCHARSET")), false)
+        let error = resolve_iconv_setting(Some(&os("UTF-8,NOSUCHCHARSET")), false, true)
             .expect_err("an unopenable remote charset must not resolve to a setting");
 
-        assert_eq!(error.code(), Some(4));
+        assert_eq!(error.code(), Some(12));
         assert!(
             error
                 .to_string()
                 .contains(r#"iconv_open("UTF-8", "NOSUCHCHARSET") failed"#),
             "the failing charset must be named, got: {error}"
         );
+        resolve_iconv_setting(Some(&os("UTF-8,NOSUCHCHARSET")), false, false)
+            .expect("the peer decides about its own charset");
     }
 
     /// Non-vacuity: a charset that CAN be opened still resolves, so the two
     /// assertions above are detecting the rejection rather than a parser
     /// that rejects every explicit spec.
-    ///
-    /// Deliberately `UTF-8,UTF-8` rather than a legacy name. The charset
-    /// NAMESPACE is under review: oc resolves WHATWG labels via
-    /// `encoding_rs::Encoding::for_label`, upstream uses POSIX iconv, and
-    /// names like `ISO-8859-1` or `ascii` are precisely the ones that work
-    /// may change - WHATWG currently folds both onto windows-1252. Pinning
-    /// this control to a name under review would make it fail on a CORRECT
-    /// namespace fix and read as a regression. UTF-8 resolves identically
-    /// in both systems and under every candidate outcome.
     #[cfg(feature = "iconv")]
     #[test]
     fn openable_charset_still_resolves() {
-        resolve_iconv_setting(Some(&os("UTF-8,UTF-8")), false)
+        resolve_iconv_setting(Some(&os("UTF-8,UTF-8")), false, true)
             .expect("a charset pair that opens must be accepted");
     }
 
     #[test]
     fn resolve_iconv_setting_none_disabled() {
-        let result = resolve_iconv_setting(None, true).unwrap();
+        let result = resolve_iconv_setting(None, true, true).unwrap();
         assert_eq!(result, IconvSetting::Disabled);
     }
 
     #[cfg(feature = "iconv")]
     #[test]
     fn resolve_iconv_setting_valid_spec() {
-        let result = resolve_iconv_setting(Some(&os("UTF-8")), false).unwrap();
+        let result = resolve_iconv_setting(Some(&os("UTF-8")), false, true).unwrap();
         assert_eq!(
             result,
             IconvSetting::Explicit {
@@ -193,7 +183,7 @@ mod tests {
     #[cfg(feature = "iconv")]
     #[test]
     fn resolve_iconv_setting_both_charsets() {
-        let result = resolve_iconv_setting(Some(&os("UTF-8,ISO-8859-1")), false).unwrap();
+        let result = resolve_iconv_setting(Some(&os("UTF-8,ISO-8859-1")), false, true).unwrap();
         assert_eq!(
             result,
             IconvSetting::Explicit {
@@ -203,16 +193,20 @@ mod tests {
         );
     }
 
+    /// rsync 3.5.3 takes the locale's charset for an empty part and exits 0.
+    #[cfg(feature = "iconv")]
     #[test]
-    fn resolve_iconv_setting_empty() {
-        let result = resolve_iconv_setting(Some(&os("")), false);
-        assert!(result.is_err());
+    fn resolve_iconv_setting_accepts_empty_parts() {
+        for spec in ["", ",", "UTF-8,", ",UTF-8"] {
+            let result = resolve_iconv_setting(Some(&os(spec)), false, true);
+            assert!(result.is_ok(), "{spec:?}");
+        }
     }
 
     #[cfg(feature = "iconv")]
     #[test]
     fn resolve_iconv_setting_locale_default() {
-        let result = resolve_iconv_setting(Some(&os(".")), false).unwrap();
+        let result = resolve_iconv_setting(Some(&os(".")), false, true).unwrap();
         assert_eq!(result, IconvSetting::LocaleDefault);
     }
 
@@ -222,14 +216,14 @@ mod tests {
         // When the iconv feature is compiled out, an
         // explicit --iconv=LOCAL,REMOTE must produce a hard error rather
         // than silently no-opping.
-        let result = resolve_iconv_setting(Some(&os("UTF-8,ISO-8859-1")), false);
+        let result = resolve_iconv_setting(Some(&os("UTF-8,ISO-8859-1")), false, true);
         assert!(result.is_err());
     }
 
     #[cfg(not(feature = "iconv"))]
     #[test]
     fn resolve_iconv_setting_rejects_locale_default_when_feature_off() {
-        let result = resolve_iconv_setting(Some(&os(".")), false);
+        let result = resolve_iconv_setting(Some(&os(".")), false, true);
         assert!(result.is_err());
     }
 
@@ -237,14 +231,14 @@ mod tests {
     #[test]
     fn resolve_iconv_setting_accepts_no_iconv_when_feature_off() {
         // --no-iconv must always succeed regardless of feature gating.
-        let result = resolve_iconv_setting(None, true).unwrap();
+        let result = resolve_iconv_setting(None, true, true).unwrap();
         assert_eq!(result, IconvSetting::Disabled);
     }
 
     #[cfg(not(feature = "iconv"))]
     #[test]
     fn resolve_iconv_setting_accepts_absence_when_feature_off() {
-        let result = resolve_iconv_setting(None, false).unwrap();
+        let result = resolve_iconv_setting(None, false, true).unwrap();
         assert_eq!(result, IconvSetting::Unspecified);
     }
 }

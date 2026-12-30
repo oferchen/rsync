@@ -529,35 +529,14 @@ fn build_server_config(
                 .split(|arg| arg == ".")
                 .next()
                 .unwrap_or_default();
-            // upstream: clientserver.c:799-804 opens the module's `charset =`
-            // converter, and :1315-1326 closes it again unless the client sent
-            // --iconv. How files are numbered is the first arg pass's choice
+            // upstream: clientserver.c:1315-1326 closes the converter of the
+            // module's `charset =` again unless the client sent --iconv. How
+            // files are numbered is the first arg pass's choice
             // (options.c:2516-2521) and must match the client's, or contents
             // land under the wrong names.
-            //
-            // Deviation: 3.5.2 opens the charset at module selection, so one
-            // it cannot open ends every session. It is opened here only when
-            // the client wants it, because iconv(3) knows charsets that
-            // `encoding_rs` does not (cp850) and such a module still serves
-            // clients that send no --iconv.
             cfg.connection.unsorted_flist = Some(unsorted_flist);
             if client_requests_iconv(option_args) {
-                match resolve_module_charset_converter(module.charset.as_deref()) {
-                    Ok(converter) => cfg.connection.iconv = converter,
-                    Err(text) => {
-                        if let Some(log) = ctx.log_sink {
-                            let message = rsync_warning!(text.clone()).with_role(Role::Daemon);
-                            log_message(log, &message);
-                        }
-                        handle_client_arg_rejection_post_handshake(
-                            ctx,
-                            &text,
-                            protocol_version,
-                            client_args,
-                        )?;
-                        return Ok(None);
-                    }
-                }
+                cfg.connection.iconv.clone_from(&ctx.charset);
             }
             // upstream: clientserver.c:1201-1203 - `-s` in the first arg pass
             // sets protect_args, which compat.c:836 consults.

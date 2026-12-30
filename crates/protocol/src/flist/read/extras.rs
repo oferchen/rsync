@@ -67,7 +67,7 @@ impl FileListReader {
             match self.iconv.as_ref() {
                 Some(converter) => match converter.remote_to_local(&target_bytes) {
                     Ok(converted) => converted,
-                    Err(_) => {
+                    Err(error) => {
                         // upstream: flist.c:1563-1571 - strict `ic_recv` failure
                         // warns via FERROR_XFER, sets io_error |= IOERR_GENERAL,
                         // and empties both the entry's basename and the target.
@@ -80,6 +80,7 @@ impl FileListReader {
                                 self.list_role().as_str(),
                                 name,
                                 &self.full_fname,
+                                error.fault,
                             ),
                         );
                         // upstream: flist.c:1563-1571 sets io_error with no

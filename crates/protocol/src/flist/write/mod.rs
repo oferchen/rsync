@@ -467,7 +467,7 @@ impl FileListWriter {
     /// Sets the filename encoding converter for iconv support.
     #[inline]
     #[must_use]
-    pub const fn with_iconv(mut self, converter: FilenameConverter) -> Self {
+    pub fn with_iconv(mut self, converter: FilenameConverter) -> Self {
         self.iconv = Some(converter);
         self
     }

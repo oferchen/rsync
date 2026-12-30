@@ -30,9 +30,8 @@
 // applies remote_to_local() and surfaces the converted bytes through
 // FileEntry's raw-byte API.
 //
-// Tests are gated on `feature = "iconv"` because non-UTF-8 charsets require
-// the encoding_rs backend. The identity (UTF-8 <-> UTF-8) cases are within
-// the same gate for consistency with the rest of the test surface.
+// Tests are gated on `feature = "iconv"` because a build without it knows only
+// UTF-8. The identity (UTF-8 <-> UTF-8) cases are within the same gate for consistency with the rest of the test surface.
 
 #![cfg(feature = "iconv")]
 #![allow(clippy::identity_op)]
@@ -65,7 +64,7 @@ fn proto() -> ProtocolVersion {
 /// given remote charset before emitting them to the wire.
 fn sender_writer(remote_charset: &str) -> FileListWriter {
     let conv = FilenameConverter::new("UTF-8", remote_charset)
-        .expect("encoding_rs must support the requested remote charset");
+        .expect("the host must know the requested remote charset");
     FileListWriter::new(proto()).with_iconv(conv)
 }
 
@@ -74,7 +73,7 @@ fn sender_writer(remote_charset: &str) -> FileListWriter {
 #[cfg(unix)]
 fn receiver_reader(remote_charset: &str) -> FileListReader {
     let conv = FilenameConverter::new("UTF-8", remote_charset)
-        .expect("encoding_rs must support the requested remote charset");
+        .expect("the host must know the requested remote charset");
     FileListReader::new(proto()).with_iconv(conv)
 }
 
@@ -212,13 +211,11 @@ fn golden_sender_ascii_passthrough_under_iconv() {
     assert_eq!(with_iconv, without);
 }
 
-/// Identity converter (UTF-8 <-> UTF-8) is detected as is_identity() and the
-/// wire bytes must equal the raw UTF-8 source - no double-encoding, no
-/// allocation churn changing byte values.
+/// With equal charsets (UTF-8 <-> UTF-8) the wire bytes must equal the raw
+/// UTF-8 source - no double-encoding.
 #[test]
 fn golden_sender_identity_converter_preserves_utf8() {
-    let conv = FilenameConverter::identity();
-    assert!(conv.is_identity());
+    let conv = FilenameConverter::new("UTF-8", "UTF-8").expect("converter");
 
     let mut writer = FileListWriter::new(proto()).with_iconv(conv);
     let entry = entry_from_local("café");
@@ -393,11 +390,10 @@ fn golden_receiver_invalid_remote_bytes_empties_name() {
     // not a valid continuation byte (continuations must be 80-bf).
     let wire = build_wire_with_name(&[0xc3, 0x28]);
 
-    // local=ISO-8859-1, remote=UTF-8 - a non-identity converter that makes
+    // local=ISO-8859-1, remote=UTF-8 - a converter that makes
     // the receiver actually run UTF-8 decode on the wire bytes.
     let conv = FilenameConverter::new("ISO-8859-1", "UTF-8")
         .expect("ISO-8859-1 + UTF-8 must be supported");
-    assert!(!conv.is_identity());
     let mut reader = FileListReader::new(proto()).with_iconv(conv);
 
     let mut cursor = Cursor::new(&wire[..]);

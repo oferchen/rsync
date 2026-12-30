@@ -55,7 +55,8 @@ pub(crate) use file::{
     temp_name_with_suffix,
 };
 pub(crate) use iconv::{
-    emit_cannot_convert_filename, name_is_convertible, transcode_filename_component,
+    check_convertible, emit_cannot_convert_filename, name_is_convertible,
+    transcode_filename_component,
 };
 pub(crate) use obstacle::{
     MakeWayFor, clear_device_obstacle, clear_directory_obstacle,

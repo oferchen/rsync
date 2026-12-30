@@ -24,9 +24,7 @@ use super::super::destination_directory_metadata;
 use super::super::non_empty_path;
 use super::super::refuse_populated_directory;
 use super::super::{ParentVisit, open_listed_parent};
-use super::super::{
-    emit_cannot_convert_filename, name_is_convertible, transcode_filename_component,
-};
+use super::super::{check_convertible, emit_cannot_convert_filename, transcode_filename_component};
 use super::delete_pass::{listed_name, note_missing_operands, note_operand_read_errors};
 #[cfg(unix)]
 use super::delete_pass::{note_covered_operands, note_delete_pass_dirs};
@@ -1387,12 +1385,12 @@ fn process_single_source(
     // converts - so it is exempt and its children stay gated by the planner.
     if !source.copy_contents()
         && let Some(leaf) = source_path.file_name()
-        && !name_is_convertible(leaf, context.options().iconv())
+        && let Err(error) = check_convertible(leaf, context.options().iconv())
     {
         let display = record_relative
             .clone()
             .unwrap_or_else(|| PathBuf::from(Path::new(leaf)));
-        emit_cannot_convert_filename(display.as_os_str());
+        emit_cannot_convert_filename(display.as_os_str(), error, context.options().iconv());
         context.record_flist_io_error();
         return Ok(());
     }

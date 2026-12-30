@@ -1,5 +1,10 @@
 # Audit: `--iconv` `FilenameConverter` - locate or design the bridge type
 
+> **Superseded.** This audit recommended `encoding_rs`. On Unix the converter now
+> uses the host's `iconv(3)` through `platform::iconv`, because `encoding_rs`
+> reads `ISO-8859-1` and `US-ASCII` as windows-1252. `encoding_rs` is left for
+> Windows only.
+
 Tracking: oc-rsync task #1910.
 
 ## Headline finding

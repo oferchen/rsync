@@ -72,10 +72,8 @@ impl LocalCopyOptions {
 
     /// Returns the configured filename charset converter, if any.
     ///
-    /// Returns `None` when `--iconv` was not set, when `--no-iconv` was set,
-    /// or when the user-supplied charset spec failed to resolve to a
-    /// supported `encoding_rs` encoding (in which case the resolver also
-    /// emits a `tracing::warn!`).
+    /// Returns `None` when `--iconv` was not set or `--no-iconv` was set. A
+    /// charset that cannot be opened has ended the run before this point.
     pub const fn iconv(&self) -> Option<&FilenameConverter> {
         self.iconv.as_ref()
     }
@@ -123,14 +121,14 @@ mod tests {
 
     #[test]
     fn with_iconv_attaches_converter() {
-        let converter = FilenameConverter::identity();
+        let converter = FilenameConverter::new("UTF-8", "UTF-8").expect("converter");
         let options = LocalCopyOptions::new().with_iconv(Some(converter.clone()));
         assert_eq!(options.iconv(), Some(&converter));
     }
 
     #[test]
     fn with_iconv_none_clears_converter() {
-        let converter = FilenameConverter::identity();
+        let converter = FilenameConverter::new("UTF-8", "UTF-8").expect("converter");
         let options = LocalCopyOptions::new()
             .with_iconv(Some(converter))
             .with_iconv(None);

@@ -180,10 +180,7 @@ pub use files_from::{
     read_files_from_stream_with_deadline,
 };
 pub use fnamecmp::{FnameCmpType, InvalidFnameCmpType};
-pub use iconv::{
-    ConversionError, EncodingConverter, EncodingError, EncodingPair, FilenameConverter,
-    converter_from_locale,
-};
+pub use iconv::{ConversionError, FilenameConverter, OpenError};
 pub use io_error::{
     IOERR_DEL_LIMIT, IOERR_GENERAL, IOERR_VALID_MASK, IOERR_VANISHED, combine_flist_io_error,
     sanitize_peer_io_error,

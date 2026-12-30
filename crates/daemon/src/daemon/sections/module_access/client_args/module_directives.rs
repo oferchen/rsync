@@ -18,21 +18,19 @@
 /// whole value is the charset. The literal value `.` and the empty string
 /// both resolve to the locale default per `rsync.c:131-132`.
 ///
-/// Our [`FilenameConverter`] models the same direction pair: `local_to_remote`
-/// matches `ic_send` (local -> wire UTF-8), and `remote_to_local` matches
-/// `ic_recv` (wire UTF-8 -> local). Therefore a daemon-side converter is
-/// built with the daemon's local charset on the local side and the literal
-/// `"UTF-8"` on the remote (wire) side.
+/// Our [`FilenameConverter`] opens the same direction pair when the daemon's
+/// local charset is on the local side and the literal `"UTF-8"`, the wire, on
+/// the remote side.
 ///
-/// Returns `Ok(None)` when the directive is absent or empty.
+/// Returns `Ok(None)` when the directive is absent or empty, or when this build
+/// cannot convert names (upstream: `#ifdef ICONV_OPTION`).
 ///
 /// # Errors
 ///
-/// Returns upstream's `iconv_open("UTF-8", "<charset>") failed` line when the
-/// charset cannot be opened (`rsync.c:136-140`). The caller must end the
-/// session: a client that sent `--iconv` numbers its files in unsorted order
-/// (options.c:2516-2520), so serving it without a converter stores contents
-/// under other files' names.
+/// Returns the charset pair that cannot be opened. Its text is upstream's
+/// `iconv_open("UTF-8", "<charset>") failed` line (`rsync.c:136-140`). The
+/// caller must end the session, as upstream does whether or not the client
+/// sent `--iconv`.
 ///
 /// # Upstream Reference
 ///
@@ -41,30 +39,17 @@
 /// - `daemon-parm.txt:21` - `charset` module parameter.
 fn resolve_module_charset_converter(
     charset: Option<&str>,
-) -> Result<Option<FilenameConverter>, String> {
+) -> Result<Option<FilenameConverter>, OpenError> {
     let raw = charset.unwrap_or_default().trim();
-    if raw.is_empty() {
+    if raw.is_empty() || !cfg!(feature = "iconv") {
         return Ok(None);
     }
 
     // upstream: rsync.c:123-128 - on the server side, the segment after the
     // comma is the effective local charset; the segment before the comma
     // describes the peer's local charset and is irrelevant to the daemon.
-    let local_part = match raw.split_once(',') {
-        Some((_, remote)) => remote.trim(),
-        None => raw,
-    };
-
-    // upstream: rsync.c:131-132 - empty or "." means "use locale default".
-    // Our converter treats UTF-8 as the locale default, matching
-    // `converter_from_locale`.
-    if local_part.is_empty() || local_part == "." {
-        return Ok(Some(FilenameConverter::identity()));
-    }
-
-    FilenameConverter::new(local_part, "UTF-8")
-        .map(Some)
-        .map_err(|_| format!(r#"iconv_open("UTF-8", "{local_part}") failed"#))
+    let local_part = raw.split_once(',').map_or(raw, |(_, after)| after.trim());
+    FilenameConverter::new(local_part, "UTF-8").map(Some)
 }
 
 /// Long options that take a value, which a client may send as the next arg.

@@ -62,6 +62,8 @@ mod daemon_chmod_spec_tests {
 
 #[cfg(test)]
 mod iconv_charset_converter_tests {
+    #[cfg(feature = "iconv")]
+    use super::FilenameConverter;
     use super::{client_requests_iconv, resolve_module_charset_converter};
 
     #[test]
@@ -110,66 +112,43 @@ mod iconv_charset_converter_tests {
         assert_eq!(resolve_module_charset_converter(Some("   ")), Ok(None));
     }
 
-    #[test]
-    fn iconv_charset_dot_means_locale_default() {
-        let converter = resolve_module_charset_converter(Some("."))
-            .expect("dot should resolve")
-            .expect("directive is set");
-        assert!(converter.is_identity());
+    /// The converter that a module with this charset must use.
+    #[cfg(feature = "iconv")]
+    fn wire_converter(charset: &str) -> FilenameConverter {
+        FilenameConverter::new(charset, "UTF-8").expect("the host knows the charset")
     }
 
-    #[test]
-    fn iconv_charset_comma_with_dot_resolves_to_identity() {
-        // upstream: rsync.c:124-126 - server side honours the post-comma value.
-        // upstream: rsync.c:131-132 - "." means "use locale default".
-        let converter = resolve_module_charset_converter(Some("UTF-8,."))
-            .expect("dot remote should resolve")
-            .expect("directive is set");
-        assert!(converter.is_identity());
-    }
-
+    /// upstream: rsync.c:124-132 - the server uses the part after the comma, and
+    /// `.` or an empty part means the charset of the locale.
     #[cfg(feature = "iconv")]
     #[test]
-    fn iconv_charset_resolves_simple_charset() {
-        let converter = resolve_module_charset_converter(Some("ISO-8859-1"))
-            .expect("charset should resolve")
-            .expect("directive is set");
-        // encoding_rs aliases ISO-8859-1 to windows-1252 internally.
-        assert_eq!(converter.local_encoding_name(), "windows-1252");
-        assert_eq!(converter.remote_encoding_name(), "UTF-8");
-    }
-
-    #[cfg(feature = "iconv")]
-    #[test]
-    fn iconv_charset_uses_segment_after_comma() {
-        // upstream: rsync.c:124-126 - server side honours the post-comma value.
-        let converter = resolve_module_charset_converter(Some("UTF-8,ISO-8859-1"))
-            .expect("charset should resolve")
-            .expect("directive is set");
-        assert_eq!(converter.local_encoding_name(), "windows-1252");
-        assert_eq!(converter.remote_encoding_name(), "UTF-8");
-    }
-
-    #[cfg(feature = "iconv")]
-    #[test]
-    fn iconv_charset_that_cannot_be_opened_is_an_error_with_upstreams_text() {
-        // upstream: rsync.c:136-140. UTF-16 can be decoded but not encoded,
-        // so names received from the client could not be stored in it.
-        for charset in ["not-a-real-charset", "utf-16le"] {
+    fn iconv_charset_opens_the_servers_part() {
+        for (directive, charset) in [
+            (".", "."),
+            ("UTF-8,.", "."),
+            ("ISO-8859-1,", "."),
+            ("ISO-8859-1", "ISO-8859-1"),
+            ("UTF-8,ISO-8859-1", "ISO-8859-1"),
+            ("  ISO-8859-1  ", "ISO-8859-1"),
+        ] {
             assert_eq!(
-                resolve_module_charset_converter(Some(charset)),
-                Err(format!(r#"iconv_open("UTF-8", "{charset}") failed"#))
+                resolve_module_charset_converter(Some(directive)),
+                Ok(Some(wire_converter(charset))),
+                "{directive}"
             );
         }
     }
 
     #[cfg(feature = "iconv")]
     #[test]
-    fn iconv_charset_trims_whitespace() {
-        let converter = resolve_module_charset_converter(Some("  ISO-8859-1  "))
-            .expect("trimmed charset should resolve")
-            .expect("directive is set");
-        assert_eq!(converter.local_encoding_name(), "windows-1252");
+    fn iconv_charset_that_cannot_be_opened_is_an_error_with_upstreams_text() {
+        // upstream: rsync.c:136-140.
+        let refusal = resolve_module_charset_converter(Some("not-a-real-charset"))
+            .expect_err("no host knows this charset");
+        assert_eq!(
+            refusal.to_string(),
+            r#"iconv_open("UTF-8", "not-a-real-charset") failed"#
+        );
     }
 
     #[cfg(feature = "iconv")]

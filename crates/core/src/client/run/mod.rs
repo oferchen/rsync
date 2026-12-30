@@ -926,7 +926,7 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
     /// [`FilenameConverter`](protocol::iconv::FilenameConverter) and
     /// attaches it to the local-copy options.
     ///
-    /// Local-copy must encode source-side bytes (`LOCAL`) directly into
+    /// Local-copy must turn source-side bytes (`LOCAL`) into
     /// destination-side bytes (`REMOTE`) because no wire stage is
     /// present. This is the composition of the sender and receiver
     /// iconv contexts upstream rsync opens when both processes share an
@@ -1318,14 +1318,16 @@ mod iconv_wiring_tests {
         assert!(options.iconv().is_none());
     }
 
+    #[cfg(feature = "iconv")]
     #[test]
     fn local_copy_options_iconv_locale_default_yields_some() {
         let config = config_with_iconv(IconvSetting::LocaleDefault);
         let options = build_local_copy_options(&config, None);
-        let converter = options
-            .iconv()
-            .expect("locale-default iconv should produce a converter");
-        assert!(converter.is_identity());
+        assert_eq!(
+            options.iconv().cloned(),
+            IconvSetting::LocaleDefault.resolve_local_copy_converter()
+        );
+        assert!(options.iconv().is_some());
     }
 
     #[cfg(feature = "iconv")]
@@ -1333,11 +1335,8 @@ mod iconv_wiring_tests {
     fn local_copy_options_iconv_explicit_yields_converter() {
         // upstream: rsync.c:124-146 - in local-copy mode the sender opens
         // ic_send=iconv_open(UTF8, LOCAL) and the receiver opens
-        // ic_recv=iconv_open(REMOTE, UTF8). Composing both is equivalent
-        // to a single LOCAL -> REMOTE converter, which is what the engine
-        // applies to filenames on emit. The contract here is that the
-        // engine receives a non-identity converter when LOCAL != REMOTE
-        // so its iconv-aware path is wired in.
+        // ic_recv=iconv_open(REMOTE, UTF8). The engine's converter does both
+        // steps, so it has to carry both charsets.
         let config = config_with_iconv(IconvSetting::Explicit {
             local: "UTF-8".to_owned(),
             remote: Some("ISO-8859-1".to_owned()),
@@ -1346,8 +1345,8 @@ mod iconv_wiring_tests {
         let converter = options
             .iconv()
             .expect("explicit iconv pair should produce a converter");
-        assert!(!converter.is_identity());
         assert_eq!(converter.local_encoding_name(), "UTF-8");
+        assert_eq!(converter.remote_encoding_name(), "ISO-8859-1");
     }
 
     #[test]

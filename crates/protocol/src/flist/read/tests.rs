@@ -2834,7 +2834,7 @@ mod iconv_integration {
         let utf8_wire: &[u8] = &[0x63, 0x61, 0x66, 0xc3, 0xa9];
         let data = write_entry_with_raw_name(utf8_wire);
 
-        let converter = FilenameConverter::identity();
+        let converter = FilenameConverter::new("UTF-8", "UTF-8").expect("converter");
         let protocol = test_protocol();
         let mut reader = FileListReader::new(protocol).with_iconv(converter);
         let mut cursor = io::Cursor::new(&data[..]);

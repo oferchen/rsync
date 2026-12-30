@@ -101,12 +101,9 @@ fn write_secluded_arg<W: Write>(
     iconv: Option<&FilenameConverter>,
 ) -> io::Result<()> {
     let bytes: Cow<'_, [u8]> = match iconv {
-        Some(converter) => match converter.local_to_remote(arg) {
-            Ok(cow) => cow,
-            // upstream rsync.c:311 uses ICB_INCLUDE_BAD: bad bytes pass
-            // through verbatim rather than aborting the args exchange.
-            Err(_) => Cow::Borrowed(arg),
-        },
+        // upstream rsync.c:311 uses ICB_INCLUDE_BAD: bad bytes pass
+        // through verbatim rather than aborting the args exchange.
+        Some(converter) => converter.local_to_remote_lossy(arg).output,
         None => Cow::Borrowed(arg),
     };
     if bytes.is_empty() {
@@ -226,12 +223,9 @@ pub fn recv_secluded_args<R: Read>(
             }
             let raw = std::mem::take(&mut current);
             let bytes: Vec<u8> = match iconv {
-                Some(converter) => match converter.remote_to_local(&raw) {
-                    Ok(cow) => cow.into_owned(),
-                    // upstream io.c uses ICB_INCLUDE_BAD: bad bytes pass
-                    // through verbatim rather than aborting.
-                    Err(_) => raw,
-                },
+                // upstream io.c uses ICB_INCLUDE_BAD: bad bytes pass
+                // through verbatim rather than aborting.
+                Some(converter) => converter.remote_to_local_lossy(&raw).output.into_owned(),
                 None => raw,
             };
             let arg = String::from_utf8(bytes).map_err(|e| {
@@ -420,7 +414,7 @@ mod tests {
     #[cfg(feature = "iconv")]
     #[test]
     fn send_with_identity_converter_matches_no_iconv() {
-        let identity = FilenameConverter::identity();
+        let identity = FilenameConverter::new("UTF-8", "UTF-8").expect("converter");
         let args = vec!["--server", "alpha.txt", "beta.txt"];
         let mut buf_with = Vec::new();
         let mut buf_without = Vec::new();
@@ -467,7 +461,7 @@ mod tests {
     #[cfg(feature = "iconv")]
     #[test]
     fn recv_with_identity_converter_matches_no_iconv() {
-        let identity = FilenameConverter::identity();
+        let identity = FilenameConverter::new("UTF-8", "UTF-8").expect("converter");
         let wire: &[u8] = b"alpha\0beta\0gamma\0\0";
 
         let mut cursor_with = io::Cursor::new(wire);

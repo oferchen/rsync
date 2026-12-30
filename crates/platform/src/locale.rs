@@ -23,6 +23,13 @@ pub fn init_ctype_locale() -> Option<String> {
     // no concurrent locale query can observe the switch. Neither `nix` nor
     // `rustix` wraps `setlocale`.
     unsafe { libc::setlocale(libc::LC_CTYPE, c"".as_ptr()) };
+    ctype_codeset()
+}
+
+/// Returns the codeset name of the current `LC_CTYPE` locale.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn ctype_codeset() -> Option<String> {
     // SAFETY: `nl_langinfo` returns a pointer to a NUL-terminated string owned
     // by the C library that stays valid until the next locale change; it is
     // copied out before this function returns. A NULL return is handled.
@@ -36,6 +43,26 @@ pub fn init_ctype_locale() -> Option<String> {
     Some(name.to_string_lossy().into_owned())
 }
 
+/// Returns the charset that `--iconv=.` stands for.
+///
+/// upstream: rsync.c get_locale_charset() - `nl_langinfo(CODESET)`.
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[must_use]
+pub fn name_charset() -> String {
+    ctype_codeset().unwrap_or_else(|| "UTF-8".to_owned())
+}
+
+/// Returns the charset that `--iconv=.` stands for.
+///
+/// upstream: rsync.c get_locale_charset() - on macOS libcharset answers
+/// `UTF-8` in every locale. Windows has no `LC_CTYPE` locale; UTF-8 is the
+/// default of Cygwin, under which rsync runs there.
+#[cfg(any(not(unix), target_vendor = "apple"))]
+#[must_use]
+pub fn name_charset() -> String {
+    "UTF-8".to_owned()
+}
+
 /// Windows has no C-library `LC_CTYPE` locale to adopt, so no codeset is
 /// reported and callers keep the conservative escaping of an unknown codeset.
 #[cfg(not(unix))]
@@ -46,7 +73,7 @@ pub fn init_ctype_locale() -> Option<String> {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::init_ctype_locale;
+    use super::{init_ctype_locale, name_charset};
 
     /// WHY: the codeset drives which name bytes reach the terminal raw, so the
     /// call must report one on every Unix this crate builds for.
@@ -54,5 +81,15 @@ mod tests {
     fn reports_a_codeset() {
         let codeset = init_ctype_locale().expect("nl_langinfo(CODESET)");
         assert_ne!(codeset, "");
+    }
+
+    /// WHY: `--iconv=.` opens this name, so the host has to know it.
+    #[test]
+    fn the_name_charset_can_be_opened() {
+        let charset = name_charset();
+        assert!(
+            crate::iconv::Iconv::open("UTF-8", &charset).is_ok(),
+            "{charset}"
+        );
     }
 }
