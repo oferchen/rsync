@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::existence_gate::{DestinationEntry, ExistenceSkip};
 use crate::local_copy::{
     CopyContext, CreatedEntryKind, EntryParent, LocalCopyAction, LocalCopyError, LocalCopyMetadata,
-    LocalCopyRecord, overrides::create_hard_link, remove_existing_destination,
+    LocalCopyRecord, overrides::link_alt_basis, remove_existing_destination,
     remove_source_entry_if_requested, report_link_failure,
 };
 
@@ -200,11 +200,11 @@ fn try_hard_link_basis(
 ) -> Result<bool, LocalCopyError> {
     let mut attempted_commit = false;
     loop {
-        match create_hard_link(basis, destination) {
+        match link_alt_basis(basis, destination) {
             Ok(()) => return Ok(true),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 remove_existing_destination(destination)?;
-                return Ok(create_hard_link(basis, destination).is_ok());
+                return Ok(link_alt_basis(basis, destination).is_ok());
             }
             Err(error)
                 if error.kind() == io::ErrorKind::NotFound

@@ -345,3 +345,93 @@ fn an_unpinned_single_file_commit_follows_a_swapped_in_symlink() {
     assert!(base.join("outside/f").is_file());
     assert!(!entered.join("f").exists());
 }
+
+/// `dest/p/a` with the entered destination pinned, an empty `dest/q`, and
+/// `outside/a`, which no link may reach.
+fn linkable() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let (temp, base, dest) = layout();
+    for dir in ["p", "q"] {
+        fs::create_dir(dest.join(dir)).expect("mkdir");
+    }
+    fs::write(dest.join("p/a"), b"inside").expect("write p/a");
+    fs::write(base.join("outside/a"), b"elsewhere").expect("write outside");
+    pin(&dest);
+    (temp, base, dest)
+}
+
+fn assert_outside_untouched(base: &Path) {
+    let names: Vec<_> = fs::read_dir(base.join("outside"))
+        .expect("read outside")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    assert_eq!(names, ["a"], "a name was made outside");
+    let links = fs::metadata(base.join("outside/a")).expect("stat").nlink();
+    assert_eq!(links, 1, "the outside file was linked in");
+}
+
+/// WHY: a link by path follows a directory that was swapped for a symlink. It
+/// then gives an outside file a name in the destination, or a file of the
+/// destination a name outside.
+#[test]
+fn a_hard_link_is_refused_behind_a_swapped_directory() {
+    for swapped in ["p", "q"] {
+        let _guard = PinGuard;
+        let (_temp, base, dest) = linkable();
+        swap_for_symlink(&base, &dest.join(swapped));
+
+        let linked = fast_io::link_transfer_relative(&dest.join("p/a"), &dest.join("q/b"));
+
+        let error = linked.expect_err(swapped);
+        assert_eq!(error.raw_os_error(), Some(libc::ELOOP), "{swapped}");
+        assert_outside_untouched(&base);
+    }
+}
+
+/// Both directories stay held after a link, so the next one opens neither: it
+/// still works between them when their names lead elsewhere.
+#[test]
+fn a_run_of_hard_links_keeps_both_directories() {
+    let _guard = PinGuard;
+    let (_temp, base, dest) = linkable();
+    let link = |name: &str| fast_io::link_transfer_relative(&dest.join("p/a"), &dest.join(name));
+    link("q/b").expect("first link");
+    let mut moved = Vec::new();
+    for dir in ["p", "q"] {
+        let aside = base.join("moved").with_extension(dir);
+        fs::rename(dest.join(dir), &aside).expect("move aside");
+        symlink(base.join("outside"), dest.join(dir)).expect("plant symlink");
+        moved.push(aside);
+    }
+
+    link("q/c").expect("second link");
+
+    let linked = fs::metadata(moved[1].join("c")).expect("stat the link");
+    assert_eq!(
+        linked.ino(),
+        fs::metadata(moved[0].join("a")).expect("stat").ino()
+    );
+    assert_outside_untouched(&base);
+}
+
+/// A held directory that was removed and made again under its name is opened
+/// anew, for either name.
+#[test]
+fn a_hard_link_finds_a_directory_that_was_made_anew() {
+    for renewed in ["p", "q"] {
+        let _guard = PinGuard;
+        let (_temp, _base, dest) = linkable();
+        let link =
+            |name: &str| fast_io::link_transfer_relative(&dest.join("p/a"), &dest.join(name));
+        link("q/b").expect("first link");
+        fs::remove_dir_all(dest.join(renewed)).expect("remove");
+        fs::create_dir(dest.join(renewed)).expect("make again");
+        if renewed == "p" {
+            fs::write(dest.join("p/a"), b"new").expect("write p/a");
+        }
+
+        link("q/c").expect(renewed);
+
+        let inode = |name: &str| fs::metadata(dest.join(name)).expect(name).ino();
+        assert_eq!(inode("p/a"), inode("q/c"), "{renewed}");
+    }
+}

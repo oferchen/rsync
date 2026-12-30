@@ -283,6 +283,53 @@ pub fn remove_file_secure(path: &Path) -> io::Result<()> {
     std::fs::remove_file(resolve_parent(path)?)
 }
 
+/// Links `old_path` to `new_path` when both are beneath the pinned destination,
+/// each from its directory resolved as `secure_parent` does. `None` otherwise,
+/// and when the opt-out is set: the caller then resolves both by its own rule.
+///
+/// Both directories stay open for the next link. A held directory that was
+/// removed and made anew has no names, or is stale on a network file system;
+/// both are then resolved once more.
+///
+/// upstream: rsync 3.5.3 syscall.c `do_link_at_from()` with
+/// `operator_path_resolve` clear.
+#[cfg(unix)]
+pub(crate) fn link_held(old_path: &Path, new_path: &Path) -> Option<io::Result<()>> {
+    use std::os::fd::AsFd;
+    if crate::confinement::session_optout_allowed() {
+        return None;
+    }
+    let (pin, old_relative) = crate::confinement::pinned_destination_relative(old_path)?;
+    let (_, new_relative) = crate::confinement::pinned_destination_relative(new_path)?;
+    let held = crate::confinement::destination_link_dirs()?;
+    let (old_parent, old_leaf) = (old_relative.parent()?, old_relative.file_name()?);
+    let (new_parent, new_leaf) = (new_relative.parent()?, new_relative.file_name()?);
+    let resolve = |dir: &Path| crate::dir_sandbox::walk_beneath(pin.as_fd(), dir);
+    let link = || {
+        let new_dir = held.to.get_or_open(new_parent, || resolve(new_parent))?;
+        let old_dir = if old_parent == new_parent {
+            std::sync::Arc::clone(&new_dir)
+        } else {
+            held.from.get_or_open(old_parent, || resolve(old_parent))?
+        };
+        crate::dir_sandbox::at_syscalls::linkat(
+            old_dir.as_fd(),
+            old_leaf,
+            new_dir.as_fd(),
+            new_leaf,
+        )
+    };
+    let linked = link();
+    if let Err(error) = &linked
+        && matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ESTALE))
+    {
+        held.from.invalidate();
+        held.to.invalidate();
+        return Some(link());
+    }
+    Some(linked)
+}
+
 /// `open(2)` of a destination entry whose directory components a peer can
 /// influence.
 ///

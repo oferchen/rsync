@@ -1040,3 +1040,59 @@ fn execute_hardlink_mixed_with_symlinks() {
 
     assert!(summary.hard_links_created() >= 1);
 }
+
+/// WHY: a link by path follows a directory that another user swapped for a
+/// symlink. The swap comes right after the first name got its data and before
+/// the second one is linked to it. In `first` only the directory of the first
+/// name is swapped, so a link by path takes the outside file; in `new` both
+/// names are in it, so a link by path makes a new name outside.
+///
+/// upstream: rsync 3.5.3 hlink.c hard_link_one() -> syscall.c
+/// do_link_at_from()
+#[cfg(target_os = "linux")]
+#[test]
+fn a_swapped_directory_does_not_lead_a_hard_link_outside() {
+    use std::os::unix::fs::{MetadataExt, symlink};
+
+    for (case, second) in [("first", "q/b"), ("new", "p/b")] {
+        let temp = tempdir().expect("tempdir");
+        let at = |name: &str| temp.path().join(name);
+        for dir in ["src/p", "src/q", "dst/p", "out"] {
+            fs::create_dir_all(at(dir)).expect("create dir");
+        }
+        fs::write(at("src/p/a"), b"public").expect("write source");
+        fs::hard_link(at("src/p/a"), at("src").join(second)).expect("link source");
+        fs::write(at("dst/p/a"), b"old").expect("write destination");
+        fs::write(at("out/a"), b"secret").expect("write outside file");
+
+        let swapped = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = std::rc::Rc::clone(&swapped);
+        let (dir, moved, out) = (at("dst/p"), at("moved"), at("out"));
+        super::overrides::set_after_commit_hook(move |path| {
+            assert_eq!(path, dir.join("a"), "another file was committed");
+            fs::rename(&dir, &moved).expect("move the directory");
+            symlink(&out, &dir).expect("plant the symlink");
+            seen.set(true);
+        });
+        let mut source = at("src").into_os_string();
+        source.push("/");
+        let plan =
+            LocalCopyPlan::from_operands(&[source, at("dst").into_os_string()]).expect("plan");
+        // Whether the link is refused or made in the moved directory depends on
+        // which directories are held; both are inside.
+        let _ = plan.execute_with_options(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default().recursive(true).hard_links(true),
+        );
+
+        assert!(swapped.get(), "{case}: nothing was swapped");
+        let names: Vec<_> = fs::read_dir(at("out"))
+            .expect("read out")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["a"], "{case}: a name was made outside");
+        let outside = fs::metadata(at("out/a")).expect("stat");
+        assert_eq!(outside.nlink(), 1, "{case}: the outside file was linked");
+        assert_eq!(fs::read(at("out/a")).expect("read"), b"secret", "{case}");
+    }
+}

@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use logging::info_log;
 
-use crate::local_copy::overrides::create_hard_link;
+use crate::local_copy::overrides::{create_hard_link, link_alt_basis};
 use crate::local_copy::{
     AltCopySource, AltDestBasis, CopyContext, CreatedEntryKind, LocalCopyAction,
     LocalCopyChangeSet, LocalCopyError, LocalCopyExecution, LocalCopyMetadata, LocalCopyRecord,
@@ -803,13 +803,13 @@ pub(super) fn process_links(
                     remove_existing_destination(destination)?;
                 }
 
-                let link_result = create_hard_link(&path, destination);
+                let link_result = link_alt_basis(&path, destination);
                 let mut degrade_to_copy = false;
                 match link_result {
                     Ok(()) => {}
                     Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                         remove_existing_destination(destination)?;
-                        create_hard_link(&path, destination).map_err(|link_error| {
+                        link_alt_basis(&path, destination).map_err(|link_error| {
                             LocalCopyError::io(
                                 "create hard link",
                                 destination.to_path_buf(),

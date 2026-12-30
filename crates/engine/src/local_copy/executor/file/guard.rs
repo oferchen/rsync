@@ -184,7 +184,7 @@ fn temp_suffix() -> String {
 /// Returns an error if the file exists but cannot be removed due to permissions
 /// or other I/O errors.
 pub fn remove_existing_destination(path: &Path) -> Result<(), LocalCopyError> {
-    match fs::remove_file(path) {
+    match fast_io::destination_at::remove_file_secure(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(LocalCopyError::io(
@@ -1561,6 +1561,40 @@ mod tests {
 
         let result = remove_existing_destination(&path);
         assert!(result.is_ok());
+    }
+
+    /// WHY: the old file at a name goes before a hard link is made there. By
+    /// path, a directory swapped for a symlink would have an outside file of
+    /// that name deleted instead.
+    ///
+    /// upstream: rsync 3.5.3 syscall.c `do_unlink_at()`
+    #[cfg(unix)]
+    #[test]
+    fn remove_existing_destination_keeps_a_file_behind_a_swapped_directory() {
+        struct Unpin;
+        impl Drop for Unpin {
+            fn drop(&mut self) {
+                fast_io::confinement::clear_destination_root();
+            }
+        }
+
+        let temp = tempdir().expect("tempdir");
+        let base = fs::canonicalize(temp.path()).expect("canonicalize");
+        let (dest, outside) = (base.join("dst"), base.join("out"));
+        fs::create_dir_all(dest.join("q")).expect("create dst/q");
+        fs::create_dir(&outside).expect("create out");
+        fs::write(dest.join("q/b"), b"old").expect("write dst/q/b");
+        fs::write(outside.join("b"), b"secret").expect("write out/b");
+        let anchor = fast_io::operator_open_destination(&dest).expect("open dst");
+        fast_io::confinement::pin_destination_root(&dest, anchor).expect("pin dst");
+        let _unpin = Unpin;
+        fs::rename(dest.join("q"), base.join("moved")).expect("move dst/q");
+        std::os::unix::fs::symlink(&outside, dest.join("q")).expect("plant the symlink");
+
+        let error = remove_existing_destination(&dest.join("q/b")).expect_err("refused");
+
+        assert_eq!(error.exit_code(), 23);
+        assert_eq!(fs::read(outside.join("b")).expect("read out/b"), b"secret");
     }
 
     #[test]

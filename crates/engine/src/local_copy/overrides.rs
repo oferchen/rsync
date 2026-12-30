@@ -121,18 +121,43 @@ where
     result
 }
 
-/// Creates a hard link from `source` to `destination`.
-///
-/// Delegates to `fast_io::hard_link`, which issues a direct `linkat(2)` /
-/// `link(2)` syscall on every platform, matching upstream's
-/// `hlink.c:hard_link_one()` -> `syscall.c:do_link_at()`.
-pub(super) fn create_hard_link(source: &Path, destination: &Path) -> io::Result<()> {
-    #[cfg(test)]
-    if let Some(result) = HARD_LINK_OVERRIDE.with(|cell| {
+/// The result of the override that [`with_hard_link_override`] set, if any.
+#[cfg(test)]
+fn hard_link_override(source: &Path, destination: &Path) -> Option<io::Result<()>> {
+    HARD_LINK_OVERRIDE.with(|cell| {
         cell.borrow()
             .as_ref()
             .map(|override_fn| override_fn(source, destination))
-    }) {
+    })
+}
+
+/// Hard-links the destination entry `source` to `destination`, neither of them
+/// through a symlink that leaves the pinned destination. Windows links by path.
+///
+/// upstream: rsync 3.5.3 hlink.c `hard_link_one()` -> syscall.c
+/// `do_link_at_from()` with `operator_path_resolve` clear.
+pub(super) fn create_hard_link(source: &Path, destination: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(result) = hard_link_override(source, destination) {
+        return result;
+    }
+
+    #[cfg(unix)]
+    {
+        fast_io::link_transfer_relative(source, destination)
+    }
+    #[cfg(not(unix))]
+    {
+        fast_io::hard_link(source, destination)
+    }
+}
+
+/// Hard-links the `--link-dest` entry `source` to `destination` by path.
+///
+/// Same test-override seam as [`create_hard_link`].
+pub(super) fn link_alt_basis(source: &Path, destination: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(result) = hard_link_override(source, destination) {
         return result;
     }
 
@@ -161,11 +186,7 @@ pub(super) fn create_hard_link(source: &Path, destination: &Path) -> io::Result<
 /// `syscall.c:1709` `do_link_at()` under `operator_path_resolve`.
 pub(super) fn create_backup_hard_link(source: &Path, destination: &Path) -> io::Result<()> {
     #[cfg(test)]
-    if let Some(result) = HARD_LINK_OVERRIDE.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .map(|override_fn| override_fn(source, destination))
-    }) {
+    if let Some(result) = hard_link_override(source, destination) {
         return result;
     }
 
