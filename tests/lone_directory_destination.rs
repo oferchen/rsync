@@ -204,8 +204,10 @@ fn a_lone_directory_with_one_subdirectory_arrives_whole() {
 /// depend on how many lists the receiver has read when it makes the destination.
 #[test]
 fn every_way_to_name_a_directory_fills_a_new_destination() {
+    /// Options, sources, destination and the files that must arrive in `out/`.
+    type Cell<'a> = (&'a [&'a str], &'a [&'a str], &'a str, &'a [&'a str]);
     let one = "new/one/only";
-    let cells: &[(&[&str], &[&str], &str, &[&str])] = &[
+    let cells: &[Cell<'_>] = &[
         (&["-r"], &["src/one"], "out/new", &[one]),
         (
             &["-r", "--no-inc-recursive"],
@@ -690,7 +692,8 @@ fn a_lone_directory_takes_the_place_of_a_dangling_symlink() {
     ] {
         let at = Occupied::new(leg);
         for args in [&["-rn"][..], &["-r", "--ignore-existing"]] {
-            at.run(leg, args, "src/empty", "out/dangle").assert_success();
+            at.run(leg, args, "src/empty", "out/dangle")
+                .assert_success();
             at.assert_untouched(&format!("{leg:?} {args:?}"));
         }
 
