@@ -1593,6 +1593,12 @@ fn run_server_on_core(
                     }
                 }
             }
+            // What the report above could not send at once. A peer that has
+            // proved silent gets no second wait.
+            if exit_code != error_exit::RERR_TIMEOUT {
+                iobuf::Core::arm_timeout_if_unset(&core, DEATH_WAIT_SECS);
+                let _ = iobuf::Core::finish_output(&core);
+            }
             Err(error)
         }
     }

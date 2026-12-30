@@ -77,7 +77,7 @@ pub(crate) fn local_exit_code(error: &io::Error) -> i32 {
 }
 
 /// upstream: errcode.h `RERR_TIMEOUT`.
-const RERR_TIMEOUT: i32 = 30;
+pub(crate) const RERR_TIMEOUT: i32 = 30;
 
 /// How the wait for the peer's exit failed, in upstream's words.
 #[derive(Clone, Debug, PartialEq, Eq)]

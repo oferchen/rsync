@@ -309,6 +309,21 @@ impl<'a> Core<'a> {
         Ok(true)
     }
 
+    /// Sends the queue of a role that has failed, so that its error report still
+    /// reaches the peer. Nobody reads the input any more, so it is thrown away:
+    /// a peer that is blocked on it makes no room.
+    pub(crate) fn finish_output(core: &SharedCore<'a>) -> io::Result<()> {
+        let mut core = core.borrow_mut();
+        while !core.send_queued()? {
+            while !core.input.is_empty() {
+                let unread = core.input.readable().len();
+                core.input.consume(unread);
+            }
+            core.wait(true)?;
+        }
+        core.transport.flush()
+    }
+
     /// Sends what earlier writes left behind, before a wait for input.
     fn send_pending(&mut self) -> io::Result<()> {
         self.send_queued()?;
@@ -679,6 +694,23 @@ mod tests {
         let mut expected = vec![b'1'; FIRST];
         expected.resize(FIRST + SECOND, b'2');
         assert!(*taken.borrow() == expected, "all requests, in order");
+    }
+
+    /// WHY: a receiver that fails while the sender is blocked on file data has
+    /// its error report in the queue, and reads nothing more. Left there, the
+    /// user would see a lost connection and not the cause.
+    #[test]
+    fn a_failed_side_still_sends_its_report() {
+        let (core, taken) = core_to_busy_sender();
+        assert!(Core::queue_blocked_output(&core));
+        let mut writer = CoreWriter::new(&core);
+        writer.write_all(b"no space left").expect("the report");
+        writer.flush().expect("flush");
+        assert!(taken.borrow().is_empty(), "the sender was blocked");
+
+        Core::finish_output(&core).expect("sent");
+
+        assert_eq!(*taken.borrow(), b"no space left");
     }
 
     /// WHY: a sender's output is file data. Queued, a whole file would sit in
