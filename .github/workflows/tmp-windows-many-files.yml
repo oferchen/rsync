@@ -45,12 +45,14 @@ jobs:
 
       - name: Tests
         if: ${{ !cancelled() }}
-        run: |
-          cargo nextest run --locked --no-fail-fast --all-features -p fast_io -p transfer -p protocol -p rsync_io -E '
-            (package(fast_io) and test(/transport/)) or
-            (package(protocol) and test(/iobuf/)) or
-            (package(rsync_io) and test(/ssh/)) or
-            (package(transfer) and test(/iobuf|pipeline|requests_leave_room/))'
+        # On one line: nextest reads `or` only with a space behind it.
+        run: >-
+          cargo nextest run --locked --no-fail-fast --all-features
+          -p fast_io -p transfer -p protocol -p rsync_io -E '
+          (package(fast_io) and test(/transport/))
+          or (package(protocol) and test(/iobuf/))
+          or (package(rsync_io) and test(/ssh/))
+          or (package(transfer) and test(/iobuf|pipeline|requests_leave_room/))'
 
   rows:
     strategy:
