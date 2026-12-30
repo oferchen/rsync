@@ -49,7 +49,8 @@ mod linux {
     ///
     /// Opens an anonymous file in `dir` and immediately closes it. The result
     /// is cached process-wide so subsequent calls are free. Returns `true` if
-    /// `O_TMPFILE` is usable, `false` otherwise.
+    /// `O_TMPFILE` is usable, `false` otherwise, also without `/proc`:
+    /// [`link_anonymous_tmpfile`] could not give the file a name.
     ///
     /// # Arguments
     ///
@@ -62,7 +63,7 @@ mod linux {
             return status == STATUS_AVAILABLE;
         }
 
-        let available = probe_o_tmpfile(dir);
+        let available = probe_o_tmpfile(dir, Path::new("/proc/self/fd"));
         O_TMPFILE_STATUS.store(
             if available {
                 STATUS_AVAILABLE
@@ -80,11 +81,12 @@ mod linux {
         O_TMPFILE_STATUS.store(STATUS_UNKNOWN, Ordering::Relaxed);
     }
 
-    fn probe_o_tmpfile(dir: &Path) -> bool {
+    fn probe_o_tmpfile(dir: &Path, descriptors: &Path) -> bool {
         // The access mode matches `open_anonymous_tmpfile` so the probe answers
         // the question the caller actually asks; dropping the descriptor
         // discards the unnamed inode.
-        crate::destination_at::open(dir, libc::O_TMPFILE | libc::O_RDWR, 0o600).is_ok()
+        descriptors.is_dir()
+            && crate::destination_at::open(dir, libc::O_TMPFILE | libc::O_RDWR, 0o600).is_ok()
     }
     /// Opens an anonymous temporary file in `dir` using `O_TMPFILE`.
     ///
@@ -199,6 +201,15 @@ mod linux {
             reset_probe_cache();
             let result = o_tmpfile_available(Path::new("/nonexistent/path/that/does/not/exist"));
             assert!(!result);
+        }
+
+        /// WHY: in a chroot without `/proc` every file was written, could not be
+        /// linked and was lost.
+        #[test]
+        fn probe_unavailable_without_proc() {
+            let dir = test_support::create_tempdir();
+            assert!(probe_o_tmpfile(dir.path(), dir.path()), "needs O_TMPFILE");
+            assert!(!probe_o_tmpfile(dir.path(), &dir.path().join("fd")));
         }
 
         #[test]
