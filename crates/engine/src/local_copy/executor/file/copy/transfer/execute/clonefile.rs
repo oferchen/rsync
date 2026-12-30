@@ -323,6 +323,7 @@ pub(super) fn try_clone(
         false,
         &mut None,
         existing_metadata,
+        false,
         #[cfg(all(unix, feature = "xattr"))]
         flags.preserve_xattrs,
         #[cfg(all(any(unix, windows), feature = "acl"))]

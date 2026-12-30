@@ -725,6 +725,10 @@ pub(crate) struct FinalizeMetadataParams<'a> {
     /// Where the names of a delayed update's operand start; `None` takes the
     /// operand being copied now.
     start_dir: Option<StartDir>,
+    /// Whether the update at the destination failed its whole-file check and is
+    /// kept only for the second pass. Such an update gets no times, and its
+    /// source is never removed.
+    verify_failed: bool,
 
     #[cfg(unix)]
     file: Option<&'a fs::File>,
@@ -753,6 +757,7 @@ impl<'a> FinalizeMetadataParams<'a> {
             pre_transfer_meta: None,
             source_attrs: None,
             start_dir: None,
+            verify_failed: false,
             #[cfg(unix)]
             file: None,
             #[cfg(all(unix, feature = "xattr"))]
@@ -766,6 +771,12 @@ impl<'a> FinalizeMetadataParams<'a> {
     #[cfg(unix)]
     pub(crate) const fn with_file(mut self, file: &'a fs::File) -> Self {
         self.file = Some(file);
+        self
+    }
+
+    /// Records whether this update failed its whole-file check.
+    pub(crate) const fn with_verify_failed(mut self, verify_failed: bool) -> Self {
+        self.verify_failed = verify_failed;
         self
     }
 

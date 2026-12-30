@@ -144,6 +144,7 @@ pub(in crate::local_copy) fn copy_special_as_regular_file(
         delay_updates_enabled,
         &mut no_writer,
         existing_metadata,
+        false,
         #[cfg(all(unix, feature = "xattr"))]
         flags.preserve_xattrs,
         #[cfg(all(any(unix, windows), feature = "acl"))]

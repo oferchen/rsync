@@ -147,6 +147,9 @@ impl CopyContext<'_> {
                 pre_transfer_meta: None,
                 source_attrs: Some(source_attrs),
                 start_dir: Some(start_dir),
+                // An update that failed its check is written in place, so it
+                // is never deferred.
+                verify_failed: false,
                 #[cfg(unix)]
                 file: None, // No open file available for deferred updates
                 #[cfg(all(unix, feature = "xattr"))]

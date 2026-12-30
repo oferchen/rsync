@@ -191,6 +191,7 @@ pub(super) fn try_dispatch(
         false,
         &mut writer_for_metadata,
         existing_metadata,
+        false,
         #[cfg(all(unix, feature = "xattr"))]
         flags.preserve_xattrs,
         #[cfg(all(any(unix, windows), feature = "acl"))]

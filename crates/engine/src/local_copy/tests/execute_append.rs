@@ -471,6 +471,45 @@ fn append_verify_failure_retains_the_appended_partial_for_the_redo() {
     );
 }
 
+/// A first pass that failed its check still needs the source for the second
+/// pass, so `--remove-source-files` removes it only after the pass that passed.
+///
+/// upstream: receiver.c:1505-1510 - only `recv_ok == 1` sends the message that
+/// lets the sender remove its file.
+#[test]
+fn append_verify_failure_keeps_the_source_for_the_redo() {
+    let temp = tempdir().expect("tempdir");
+    let source = temp.path().join("source.txt");
+    let destination = temp.path().join("dest.txt");
+    fs::write(&source, b"correct source content plus more").expect("write source");
+    fs::write(&destination, b"WRONG partial content").expect("write mismatched dest");
+
+    let operands = vec![
+        source.clone().into_os_string(),
+        destination.clone().into_os_string(),
+    ];
+    let summary = LocalCopyPlan::from_operands(&operands)
+        .expect("plan")
+        .execute_with_options(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default()
+                .append_verify(true)
+                .remove_source_files(true),
+        )
+        .expect("the second pass still finds its source");
+
+    assert_eq!(
+        summary.files_copied(),
+        2,
+        "one append pass plus one redo pass"
+    );
+    assert_eq!(
+        fs::read(&destination).expect("read dest"),
+        b"correct source content plus more"
+    );
+    assert!(!source.exists(), "the pass that passed removes the source");
+}
+
 #[test]
 fn append_verify_success_stays_a_single_pass() {
     // The redo must be reachable only through a real verification failure. A

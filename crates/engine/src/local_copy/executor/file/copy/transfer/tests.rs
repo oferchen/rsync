@@ -10,12 +10,13 @@ use std::time::Instant;
 use tempfile::TempDir;
 
 use ::metadata::MetadataOptions;
+use ::test_support::file_times::set_file_mtime;
 
 use super::TransferFlags;
 use super::execute::{cut_to_written_length, execute_transfer_once};
 use crate::local_copy::{
     CopyContext, DeltaBasis, LocalCopyExecution, LocalCopyOptions, LocalCopyProgress,
-    LocalCopyRecord, LocalCopyRecordHandler,
+    LocalCopyRecord, LocalCopyRecordHandler, TimeChange,
 };
 
 /// Length the file list recorded, and the length the copy must NOT stop at.
@@ -1029,6 +1030,287 @@ fn a_stable_source_copies_in_one_pass_with_no_redo() {
         records.len(),
         1,
         "clean copy must commit exactly one record"
+    );
+}
+
+/// Modification time of every [`RedoFixture`] source.
+const REDO_SOURCE_MTIME: filetime::FileTime = filetime::FileTime::from_unix_time(1_000_000_000, 0);
+
+/// An existing destination and a source whose first pass fails its check.
+struct RedoFixture {
+    /// The source as the file list recorded it.
+    initial: Vec<u8>,
+    /// The destination's old data.
+    old: Vec<u8>,
+    /// See [`ShrinkingSourceObserver`].
+    steps: Vec<(u64, Vec<u8>)>,
+}
+
+/// What a [`RedoFixture`] transfer reported.
+struct RedoRun {
+    fired: usize,
+    records: Vec<LocalCopyRecord>,
+}
+
+impl RedoFixture {
+    /// Transfers `src.bin` onto the existing `dst.bin` with `options`.
+    fn run(self, temp: &TempDir, options: LocalCopyOptions) -> RedoRun {
+        let source = temp.path().join("src.bin");
+        let destination = temp.path().join("dst.bin");
+        fs::write(&source, &self.initial).expect("write source");
+        fs::write(&destination, &self.old).expect("write old destination");
+        set_file_mtime(&source, REDO_SOURCE_MTIME).expect("set source mtime");
+        let recorded = fs::metadata(&source).expect("stat source");
+        let existing =
+            fast_io::EntryMetadata::from(fs::metadata(&destination).expect("stat destination"));
+        let flags = TransferFlags {
+            append_allowed: options.append_enabled(),
+            append_verify: options.append_verify_enabled(),
+            inplace_enabled: options.inplace_enabled(),
+            partial_enabled: options.partial_enabled(),
+            use_sparse_writes: options.sparse_enabled(),
+            // The userspace read loop reports progress between its reads.
+            whole_file_enabled: false,
+            ..plain_flags()
+        };
+
+        let mut observer = ShrinkingSourceObserver {
+            source: source.clone(),
+            steps: self.steps,
+            fired: 0,
+            records: Vec::new(),
+        };
+        let mode = LocalCopyExecution::Apply;
+        let mut context = CopyContext::new(
+            mode,
+            options,
+            Some(&mut observer),
+            temp.path().to_path_buf(),
+        );
+        super::execute_transfer(
+            &mut context,
+            &source,
+            &destination,
+            &recorded,
+            MetadataOptions::new()
+                .preserve_permissions(false)
+                .preserve_times(true),
+            Path::new("src.bin"),
+            Some(&existing),
+            true,
+            recorded.file_type(),
+            Some(Path::new("src.bin")),
+            flags,
+            mode,
+            None,
+            None,
+            None,
+        )
+        .expect("a failed check must not end the transfer");
+        drop(context);
+        RedoRun {
+            fired: observer.fired,
+            records: observer.records,
+        }
+    }
+}
+
+/// Only the pass that passed its check sets the file's times, so the row of
+/// the second pass still reports the time as changed.
+///
+/// upstream: rsync.c:941-942 finish_transfer() skips the times without
+/// `ok_to_set_time`. rsync 3.5.2 prints `>f.st......`, then `>f..t......`.
+#[test]
+fn a_failed_check_sets_no_time_on_the_retained_update() {
+    let temp = TempDir::new().expect("tempdir");
+    let initial = patterned(8192, 0);
+    let run = RedoFixture {
+        initial: initial.clone(),
+        old: patterned(4096, 0x5a),
+        steps: Vec::new(),
+    }
+    .run(&temp, LocalCopyOptions::default().append_verify(true));
+
+    let time_changes: Vec<_> = run
+        .records
+        .iter()
+        .map(|record| record.change_set().time_change())
+        .collect();
+    assert_eq!(
+        time_changes,
+        [Some(TimeChange::Modified), Some(TimeChange::Modified)],
+        "one row per pass, each with the time still to be set"
+    );
+    let destination = temp.path().join("dst.bin");
+    assert_eq!(fs::read(&destination).expect("read destination"), initial);
+    let landed = fs::metadata(&destination).expect("stat destination");
+    assert_eq!(
+        filetime::FileTime::from_last_modification_time(&landed),
+        REDO_SOURCE_MTIME,
+        "the pass that passed sets the time"
+    );
+}
+
+/// When the second pass fails too, the source stays.
+///
+/// upstream: receiver.c:1504-1510 sends the success message only for
+/// `recv_ok == 1`.
+#[test]
+fn two_failed_checks_keep_the_source() {
+    let temp = TempDir::new().expect("tempdir");
+    let initial = patterned(SHRINK_INITIAL_LEN, 0);
+    let run = RedoFixture {
+        // The first pass appends one short tail, which is one progress report:
+        // it consumes the first step, and the second pass the other.
+        old: patterned(SHRINK_INITIAL_LEN - 4096, 0x5a),
+        steps: vec![
+            (0, initial.clone()),
+            (SHRINK_TRIGGER, patterned(SHRINK_NEW_LEN, 0xc3)),
+        ],
+        initial,
+    }
+    .run(
+        &temp,
+        LocalCopyOptions::default()
+            .append_verify(true)
+            .remove_source_files(true),
+    );
+
+    assert_eq!(run.fired, 2, "both passes must read the source");
+    assert!(
+        temp.path().join("src.bin").exists(),
+        "no pass passed its check, so the source must stay"
+    );
+}
+
+/// The second pass must not replace the backup of the old data with the failed
+/// first pass, and a mode that keeps the old file in place still has its backup.
+///
+/// upstream: generator.c:3149 and receiver.c:1025-1026 negate `make_backups` for
+/// the redo. rsync 3.5.2 leaves the old data in `f~` in each of these modes.
+#[test]
+fn the_second_pass_keeps_the_backup_of_the_old_data() {
+    let old = patterned(2 * 1024 * 1024, 0x5a);
+    let new = patterned(3 * 1024 * 1024, 0xc3);
+    let backup = LocalCopyOptions::default().backup(true);
+    let modes = [
+        ("plain", backup.clone()),
+        ("inplace", backup.clone().inplace(true)),
+        ("partial", backup.clone().partial(true)),
+        ("partial-dir", backup.with_partial_directory(Some(".pd"))),
+    ];
+    for (mode, options) in modes {
+        let temp = TempDir::new().expect("tempdir");
+        let run = RedoFixture {
+            initial: patterned(SHRINK_INITIAL_LEN, 0),
+            old: old.clone(),
+            steps: vec![(SHRINK_TRIGGER, new.clone())],
+        }
+        .run(&temp, options);
+
+        assert_eq!(run.fired, 1, "{mode}: the source must shrink once");
+        assert!(
+            fs::read(temp.path().join("dst.bin")).expect("read destination") == new,
+            "{mode}: the second pass must rebuild the file"
+        );
+        assert!(
+            fs::read(temp.path().join("dst.bin~")).expect("read backup") == old,
+            "{mode}: the backup must hold the old data"
+        );
+    }
+}
+
+/// The second pass reads the destination the first pass left, which is shorter
+/// than the old one when the source shrank below that length.
+///
+/// upstream: generator.c:3163 - the redo stats the destination again.
+#[test]
+fn the_second_pass_accepts_a_shortened_destination() {
+    let new = patterned(SHRINK_NEW_LEN, 0xc3);
+    let options = LocalCopyOptions::default();
+    let modes = [
+        ("inplace", options.clone().inplace(true)),
+        ("partial", options.clone().partial(true)),
+        ("inplace backup", options.clone().inplace(true).backup(true)),
+        ("partial backup", options.partial(true).backup(true)),
+    ];
+    for (mode, options) in modes {
+        let temp = TempDir::new().expect("tempdir");
+        let run = RedoFixture {
+            initial: patterned(SHRINK_INITIAL_LEN, 0),
+            old: patterned(3 * 1024 * 1024, 0x5a),
+            steps: vec![(SHRINK_TRIGGER, new.clone())],
+        }
+        .run(&temp, options);
+
+        assert_eq!(run.fired, 1, "{mode}: the source must shrink once");
+        assert!(
+            fs::read(temp.path().join("dst.bin")).expect("read destination") == new,
+            "{mode}: the second pass must rebuild the file"
+        );
+    }
+}
+
+/// With `--inplace --sparse` the second pass must punch every zero run inside
+/// the file the first pass left. When that file is longer than the old one, the
+/// old length would let it seek over the first pass's data instead.
+///
+/// upstream: generator.c:3163 stats the destination again for the redo, and
+/// receiver.c:527-533 takes `preallocated_len` from the open file.
+#[test]
+fn the_second_pass_leaves_no_first_pass_data_in_zero_runs() {
+    let temp = TempDir::new().expect("tempdir");
+    let new = vec![0; 2 * 1024 * 1024];
+    let run = RedoFixture {
+        initial: patterned(SHRINK_INITIAL_LEN, 0),
+        old: patterned(4096, 0x5a),
+        steps: vec![(SHRINK_TRIGGER, new.clone())],
+    }
+    .run(
+        &temp,
+        LocalCopyOptions::default().inplace(true).sparse(true),
+    );
+
+    assert_eq!(run.fired, 1, "the source must shrink once");
+    let landed = fs::read(temp.path().join("dst.bin")).expect("read destination");
+    assert_eq!(landed.len(), new.len());
+    assert_eq!(
+        landed.iter().position(|byte| *byte != 0),
+        None,
+        "first byte left from the first pass"
+    );
+}
+
+/// `--append-verify` writes its tail into the destination, so the failed first
+/// pass holds the old data with the new tail.
+#[test]
+fn append_verify_keeps_the_backup_of_the_old_data() {
+    let temp = TempDir::new().expect("tempdir");
+    let initial = patterned(8192, 0);
+    let old = patterned(4096, 0x5a);
+    let run = RedoFixture {
+        initial: initial.clone(),
+        old: old.clone(),
+        steps: Vec::new(),
+    }
+    .run(
+        &temp,
+        // The client configuration turns --inplace on for every append mode
+        // (options.c:3031-3037).
+        LocalCopyOptions::default()
+            .backup(true)
+            .inplace(true)
+            .append_verify(true),
+    );
+
+    assert_eq!(run.records.len(), 2, "one append pass plus one redo pass");
+    assert_eq!(
+        fs::read(temp.path().join("dst.bin")).expect("read destination"),
+        initial
+    );
+    assert_eq!(
+        fs::read(temp.path().join("dst.bin~")).expect("read backup"),
+        old
     );
 }
 

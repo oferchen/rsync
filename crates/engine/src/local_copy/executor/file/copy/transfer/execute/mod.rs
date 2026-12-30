@@ -290,6 +290,32 @@ pub(in crate::local_copy) fn execute_transfer_once(
         None
     };
 
+    // The first pass may have left a destination of another length: an in-place
+    // or `--partial` update of a source that shrank. Only the basis and
+    // the old length come from the new look; the caller's stat still decides the
+    // final mode.
+    // upstream: generator.c:3163 - the redo runs recv_generator(), which stats
+    // the destination again.
+    let retained = match existing_metadata {
+        Some(_) if redoing => match fast_io::destination_at::symlink_metadata(destination) {
+            Ok(found) => Some(found),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(LocalCopyError::io(
+                    "inspect existing destination",
+                    destination.to_path_buf(),
+                    error,
+                ));
+            }
+        },
+        _ => None,
+    };
+    let standing_metadata = if redoing {
+        retained.as_ref()
+    } else {
+        existing_metadata
+    };
+
     // Build delta signature BEFORE backup renames the destination away.
     // upstream: receiver.c - the basis file must be read while it still exists
     // at the destination path. If backup runs first, the rename causes ENOENT
@@ -304,7 +330,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
             Some((leaf, ref meta)) => {
                 build_delta_signature(leaf, meta, block_size, algorithm, sum_length)?
             }
-            None => match existing_metadata {
+            None => match standing_metadata {
                 Some(existing) if existing.is_file() => {
                     build_delta_signature(destination, existing, block_size, algorithm, sum_length)?
                 }
@@ -349,7 +375,18 @@ pub(in crate::local_copy) fn execute_transfer_once(
     // Set when the delta is built against the `--inplace --backup` copy, the
     // basis upstream calls FNAMECMP_BACKUP.
     let mut backup_is_basis = false;
-    if let Some(existing) = existing_metadata {
+    // The first pass has already made the backup and, in these modes, left its
+    // failed update under the destination's name: a second backup would replace
+    // the good one with it.
+    // upstream: generator.c:3149 `make_backups = -make_backups` ("avoid dup
+    // backup w/inplace") and receiver.c:1025-1026 (`keep_partial && !partial_dir`,
+    // "prevents double backup").
+    let backup_made = redoing
+        && (inplace_enabled
+            || (partial_enabled && context.options().partial_directory_path().is_none()));
+    if let Some(existing) = existing_metadata
+        && !backup_made
+    {
         // upstream: generator.c:2763,2806 - under --inplace, --backup COPIES the
         // pre-image aside (preserving the destination inode for the in-place
         // rewrite) rather than renaming the destination away. Only a regular-file
@@ -766,7 +803,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
     // under `inplace_sizing`; `None` for a new file and for a device.
     // upstream: receiver.c:1416 passes `inplace || one_inplace`.
     let mut in_place_len = match strategy {
-        WriteStrategy::Inplace | WriteStrategy::Append => existing_metadata
+        WriteStrategy::Inplace | WriteStrategy::Append => standing_metadata
             .filter(|existing| existing.is_file())
             .map(fast_io::EntryMetadata::len),
         WriteStrategy::InplacePartialDir => {
@@ -1185,6 +1222,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
         delay_updates_enabled,
         &mut writer_for_metadata,
         existing_metadata,
+        verify_failed,
         #[cfg(all(unix, feature = "xattr"))]
         preserve_xattrs,
         #[cfg(all(any(unix, windows), feature = "acl"))]

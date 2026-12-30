@@ -31,6 +31,10 @@ use super::super::super::guard::DestinationWriteGuard;
 /// `rsync.c:dest_mode()` and lets the apply path chmod a fresh temp file
 /// back to the destination's prior permission bits (`-p`/`--chmod` paths
 /// already drive their own chmod chain).
+///
+/// `verify_failed` marks an in-place update whose whole-file check failed: it
+/// stays where it is for the second pass, without times and without removing
+/// the source.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::local_copy) fn finalize_guard_and_metadata(
     context: &mut CopyContext,
@@ -47,6 +51,7 @@ pub(in crate::local_copy) fn finalize_guard_and_metadata(
     delay_updates_enabled: bool,
     writer_for_metadata: &mut Option<fs::File>,
     pre_transfer_meta: Option<&fast_io::EntryMetadata>,
+    verify_failed: bool,
     #[cfg(all(unix, feature = "xattr"))] preserve_xattrs: bool,
     #[cfg(all(any(unix, windows), feature = "acl"))] preserve_acls: bool,
 ) -> Result<(), LocalCopyError> {
@@ -143,7 +148,8 @@ pub(in crate::local_copy) fn finalize_guard_and_metadata(
             #[cfg(all(any(unix, windows), feature = "acl"))]
             preserve_acls,
         )
-        .with_pre_transfer_meta(pre_transfer_meta);
+        .with_pre_transfer_meta(pre_transfer_meta)
+        .with_verify_failed(verify_failed);
         #[cfg(unix)]
         if let Some(ref w) = *writer_for_metadata {
             params = params.with_file(w);

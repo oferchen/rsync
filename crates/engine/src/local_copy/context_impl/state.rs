@@ -728,6 +728,7 @@ impl<'a> CopyContext<'a> {
             pre_transfer_meta,
             source_attrs,
             start_dir,
+            verify_failed,
             #[cfg(unix)]
             file,
             #[cfg(all(unix, feature = "xattr"))]
@@ -738,6 +739,16 @@ impl<'a> CopyContext<'a> {
         let source_attrs = source_attrs.unwrap_or_else(|| self.take_entry_attrs());
         let start_dir = start_dir.unwrap_or_else(|| self.start_dir.clone());
         let opened = source_attrs.opened;
+        // upstream: rsync.c:941-942 finish_transfer() - without `ok_to_set_time`
+        // the flags are ATTRS_SKIP_MTIME | ATTRS_SKIP_ATIME | ATTRS_SKIP_CRTIME.
+        let metadata_options = if verify_failed {
+            metadata_options
+                .preserve_times(false)
+                .preserve_atimes(false)
+                .preserve_crtimes(false)
+        } else {
+            metadata_options
+        };
         #[cfg(not(unix))]
         let _ = pre_transfer_meta;
 
@@ -879,16 +890,21 @@ impl<'a> CopyContext<'a> {
         )?;
 
         self.record_hard_link(metadata, destination);
-        remove_opened_source_if_requested(
-            self,
-            source,
-            destination,
-            metadata,
-            opened,
-            &start_dir,
-            relative,
-            file_type,
-        )?;
+        // upstream: receiver.c:1505-1510 - only `recv_ok == 1` sends the success
+        // message that lets the sender remove its file. The second pass still
+        // reads the source of an update that failed its check.
+        if !verify_failed {
+            remove_opened_source_if_requested(
+                self,
+                source,
+                destination,
+                metadata,
+                opened,
+                &start_dir,
+                relative,
+                file_type,
+            )?;
+        }
 
         // Register file for deferred sync (runtime-selected via fsync_enabled)
         self.deferred_sync
