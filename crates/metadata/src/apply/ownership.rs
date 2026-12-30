@@ -1340,5 +1340,12 @@ mod super_mode_gate_tests {
         assert!(!root.changes_group(Some(4001), Some(4002)), "without -g");
         let chown = root.with_owner_override(Some(4002));
         assert!(!chown.changes_owner(Some(4001), Some(4002)));
+        let group_only = MetadataOptions::new()
+            .preserve_group(true)
+            .super_mode(Some(true));
+        assert!(
+            !group_only.changes_owner(Some(4001), Some(4002)),
+            "without -o"
+        );
     }
 }
