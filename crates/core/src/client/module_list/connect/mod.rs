@@ -1378,6 +1378,36 @@ mod cork_tests {
         assert!(ready.readable && ready.writable, "{ready:?}");
     }
 
+    /// WHY: the same holds for a daemon behind a remote shell. The program echoes, so
+    /// its output is there while its input has room.
+    #[cfg(unix)]
+    #[test]
+    fn the_transfer_watches_both_directions_of_a_program() {
+        let mut child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn cat");
+        let stdin = child.stdin.take().expect("stdin");
+        let stdout = child.stdout.take().expect("stdout");
+        let (mut reader, mut writer, guard) = DaemonStream::from_child_process(child, stdin, stdout)
+            .split()
+            .expect("split the stream");
+        writer.write_all(b"data").expect("write to the program");
+        writer.flush().expect("flush");
+        let mut transport = transfer_transport(&mut reader, &mut writer).expect("transport");
+
+        assert!(transport.wait(true, false, None).expect("wait").readable);
+        let ready = transport.wait(true, true, None).expect("wait");
+        assert!(ready.readable && ready.writable, "{ready:?}");
+
+        // The program ends with its input, and the guard waits for it.
+        drop(transport);
+        drop(writer);
+        drop(reader);
+        drop(guard);
+    }
+
     #[test]
     fn cork_is_cleared_on_flush() {
         let (client, _server) = connected_pair();

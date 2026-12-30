@@ -51,7 +51,7 @@ use super::reporting_side::{ReportingSide, local_failure_error};
 use super::ssh_transfer::{
     convert_server_stats_to_summary, local_client_role, map_remote_exit, transfer_failure_error,
 };
-use super::version_exchange::version_exchange_failure;
+use super::version_exchange::{after_version_exchange, version_exchange_failure};
 use crate::exit_code::{ExitCode, finished_run_exit};
 use crate::server::{ServerConfig, ServerRole, TransferProgressCallback, TransferProgressEvent};
 
@@ -427,17 +427,12 @@ fn run_transfer_over_embedded_ssh(
     // upstream: who_am_i() (rsync.c:1074) tags the final error with the local
     // role, as the subprocess transport does.
     let local_role = local_client_role(server_config.role);
-    let mut handshake =
+    let handshake =
         crate::server::perform_handshake_with_max(&mut reader, &mut writer, server_config.protocol)
             .map_err(|e| version_exchange_failure(&e, None, local_role, io_timeout))?;
     let negotiated_protocol = handshake.protocol.as_u8();
-    // The transfer has its own input buffer; what this one still holds comes
-    // first.
-    handshake.buffered.extend_from_slice(reader.buffer());
+    let handshake = after_version_exchange(handshake, reader.buffer(), io_timeout);
     let mut channel_reader = reader.into_inner();
-    // upstream: options.c parse_arguments() - `set_io_timeout(io_timeout)`. The
-    // transfer checks the timeout and sends keepalives.
-    handshake.io_timeout = io_timeout;
 
     let mut adapter = observer.map(|obs| ServerProgressAdapter::new(obs, start));
     let progress: Option<&mut dyn TransferProgressCallback> = adapter

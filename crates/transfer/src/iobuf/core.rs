@@ -371,9 +371,10 @@ impl<'a> Core<'a> {
         let written =
             self.transport
                 .try_write(&buf[..len])
-                .map_err(|error| match error.kind() {
-                    io::ErrorKind::WouldBlock => self.timeout.or_expired(error),
-                    _ => super::PeerWriteError::wrap(error),
+                .map_err(|error| match self.timeout.expiry(&error) {
+                    Some(expired) => expired,
+                    None if error.kind() == io::ErrorKind::WouldBlock => error,
+                    None => super::PeerWriteError::wrap(error),
                 })?;
         let n = match written {
             None => return Ok(None),
@@ -838,6 +839,46 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
         let failed = super::super::PeerWriteError::of(&err).expect("marked as the write's failure");
         assert_eq!(failed.raw_os_error(), Some(EPIPE));
+    }
+
+    /// A connection that limits its writes by itself and reports the end of the time.
+    struct LimitedWrite;
+
+    impl Transport for LimitedWrite {
+        fn try_read(&mut self, _: &mut [u8]) -> io::Result<Option<usize>> {
+            Ok(None)
+        }
+
+        fn try_write(&mut self, _: &[u8]) -> io::Result<Option<usize>> {
+            Err(io::ErrorKind::TimedOut.into())
+        }
+
+        fn wait(
+            &mut self,
+            _: bool,
+            _: bool,
+            _: Option<Duration>,
+        ) -> io::Result<fast_io::transport::Readiness> {
+            Ok(fast_io::transport::Readiness::default())
+        }
+    }
+
+    /// WHY: `quic://` and the sockets of Windows end a write themselves when
+    /// `--timeout` is over. As a failed write that would be exit code 10, and the
+    /// user would look for a broken network. rsync exits with 30.
+    #[test]
+    fn a_write_that_ran_into_the_timeout_is_not_marked_as_its_failure() {
+        for (secs, failed) in [(Some(3), false), (None, true)] {
+            let core = Core::new(
+                Box::new(LimitedWrite),
+                Vec::new(),
+                IoTimeout::new(secs, "sender"),
+            );
+            let err = CoreWriter::new(&core).write(b"data").unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+            let marked = super::super::PeerWriteError::of(&err).is_some();
+            assert_eq!(marked, failed, "{secs:?}: {err:?}");
+        }
     }
 
     /// A writer stopped by a shutdown signal: the transport ends the write

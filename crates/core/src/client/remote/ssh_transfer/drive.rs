@@ -31,7 +31,7 @@ use super::super::invocation::{RemoteRole, TransferSpec, determine_transfer_role
 use super::super::itemize_sink::ItemizeEventSink;
 use super::super::operand_split::split_transfer_operands;
 use super::super::reporting_side::{ReportingSide, local_failure_error};
-use super::super::version_exchange::version_exchange_failure;
+use super::super::version_exchange::{after_version_exchange, version_exchange_failure};
 use super::connection::build_ssh_connection;
 use super::exit_status::poll_cleanup_child_deferred;
 use super::exit_status::{
@@ -330,7 +330,7 @@ fn run_server_over_ssh_connection(
         build_batch_recording(ctx, is_sender)
     });
 
-    let mut handshake = match crate::server::perform_handshake_with_max(
+    let handshake = match crate::server::perform_handshake_with_max(
         &mut reader,
         &mut writer,
         config.protocol,
@@ -361,14 +361,10 @@ fn run_server_over_ssh_connection(
         ));
     }
     let negotiated_protocol = handshake.protocol.as_u8();
-    // The transfer has its own input buffer; what this one still holds comes
-    // first.
-    handshake.buffered.extend_from_slice(reader.buffer());
+    // From here on the transfer checks the timeout. Up to here a watchdog did, and
+    // on Windows, where the pipes block, it still does.
+    let handshake = after_version_exchange(handshake, reader.buffer(), io_timeout);
     let mut reader = reader.into_inner();
-    // upstream: options.c parse_arguments() - `set_io_timeout(io_timeout)`. From
-    // here on the transfer checks the timeout and sends keepalives. Up to here a
-    // watchdog did, and on Windows, where the pipes block, it still does.
-    handshake.io_timeout = io_timeout;
     #[cfg(unix)]
     child_handle.cancel_io_stall_watchdog();
 

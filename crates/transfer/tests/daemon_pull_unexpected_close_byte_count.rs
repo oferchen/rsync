@@ -338,6 +338,44 @@ fn a_silent_daemon_times_out_from_the_process_upstream_names() {
     }
 }
 
+/// The frame with which a daemon tells the client its own timeout.
+fn io_timeout_frame(secs: i32) -> Vec<u8> {
+    const MSG_IO_TIMEOUT_TAG: u32 = 7 + 33;
+    let mut out = ((MSG_IO_TIMEOUT_TAG << 24) | 4).to_le_bytes().to_vec();
+    out.extend_from_slice(&secs.to_le_bytes());
+    out
+}
+
+/// WHY: the user gave no `--timeout`, so the daemon's own is all that ends a client
+/// whose daemon has gone silent.
+///
+/// upstream: io.c read_a_msg() `MSG_IO_TIMEOUT` calls set_io_timeout()
+#[test]
+fn a_silent_daemon_times_out_by_the_timeout_it_sent() {
+    let tmp = TempDir::new().expect("tempdir");
+    let dest = format!("{}/", tmp.path().display());
+    let serve = |listener| {
+        thread::spawn(move || {
+            let (mut sock, mut reader) = accept_and_set_up(listener);
+            sock.write_all(&io_timeout_frame(1)).expect("timeout");
+            sock.write_all(&post_setup_stream()[..10])
+                .expect("start of the list");
+            let mut sink = [0u8; 4096];
+            while matches!(reader.read(&mut sink), Ok(n) if n > 0) {}
+        })
+    };
+    let (code, text) = pull_from(serve, &[], &dest);
+    assert_eq!(code, Some(30), "{text}");
+    assert_eq!(
+        report_lines(&text),
+        [
+            "[Receiver] io timeout after 1 seconds -- exiting".to_owned(),
+            trailer("timeout in data send/receive", 30, "Receiver"),
+        ],
+        "{text}"
+    );
+}
+
 /// A daemon that takes a push and answers nothing after the setup bytes.
 fn serve_silence(listener: TcpListener) -> JoinHandle<()> {
     thread::spawn(move || {

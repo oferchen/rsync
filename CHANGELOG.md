@@ -538,6 +538,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A push over `ssh://` no longer stops for ever when the server sends much while the client is busy with a file, such as the lines of `--delete -v` for 60,000 files or the block sums of many files. When a server is more than 256 MiB ahead of what the client has read, the run ends with an error, exit 12 (#9850)
 - A pull over `ssh://` no longer stops for ever when many files are asked for at once while the server is busy sending data (#8605)
 - `--timeout` works for the client of an `ssh://` transfer: when the server is silent for that long the run ends with the line of rsync, for example `[sender] io timeout after 10 seconds -- exiting`, exit 30. The client waited for ever. It also sends keepalives, so the server no longer ends a run in which the client is busy for a while (#9853)
+- `--timeout` that runs out while data is written gives exit code 30 with `quic://` and on Windows too. It gave a write error and exit code 10 (part of #9296)
 - `--port`, `--sockopts`, `--contimeout`, several addresses of a host and a refused `RSYNC_CONNECT_PROG` work on daemon connections, and connection errors read as in rsync (#6863, #6865, #7431, #7437, #7447, #7456, #8295)
 - A host given as an IPv6 address in brackets, such as `[::1]:path`, goes to the remote shell. It was taken for a daemon and refused, exit 1 (#8895)
 - `ssh://` or `quic://` in a build without it, and `ssh://` with `--rsh`, give a clear error (#7166, #7175, #7181, #7186)

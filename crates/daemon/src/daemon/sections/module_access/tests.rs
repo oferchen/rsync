@@ -1355,6 +1355,24 @@ mod module_access_tests {
         }
     }
 
+    /// WHY: a session behind the QUIC front process waits in the same way, whatever
+    /// `--zero-copy` says: its socket is a local one.
+    #[cfg(all(unix, feature = "quic"))]
+    #[test]
+    fn a_session_behind_the_quic_front_polls_both_directions() {
+        use fast_io::BackendPolicy::{Auto, Enabled};
+
+        for policy in [Auto, Enabled] {
+            let (front, relay) = crate::quic_relay::relay_pair().expect("relay pair");
+            let stream = DaemonStream::quic_relay(relay);
+            let mut session =
+                session_transport(&stream, ServerRole::Generator, policy).expect("transport");
+            front.stream().write_all(b"data").expect("front writes");
+            let ready = session.wait(true, true, None).expect("wait");
+            assert!(ready.readable && ready.writable, "{policy:?}: {ready:?}");
+        }
+    }
+
     /// WHY: a client that sends faster than the module's disk takes it must wait.
     /// A daemon that reads ahead without a limit keeps the difference in memory,
     /// so any client allowed to write could use it up.

@@ -17,9 +17,26 @@ use super::super::error::{
 };
 use crate::exit_code::{ExitCode, merge_exit_status};
 use crate::message::Role;
+use crate::server::handshake::HandshakeResult;
 use crate::server::{VersionExchangeError, VersionExchangeStep};
 
 use super::reporting_side::process_timeout_error;
+
+/// Prepares the transfer that follows a version exchange.
+///
+/// The transfer has its own input buffer, so what the exchange read ahead comes
+/// first. It also checks the `--timeout` and sends the keepalives.
+///
+/// upstream: options.c parse_arguments() - `set_io_timeout(io_timeout)`
+pub(crate) fn after_version_exchange(
+    mut handshake: HandshakeResult,
+    read_ahead: &[u8],
+    io_timeout: Option<u64>,
+) -> HandshakeResult {
+    handshake.buffered.extend_from_slice(read_ahead);
+    handshake.io_timeout = io_timeout;
+    handshake
+}
 
 /// Builds the client error for a failed version exchange.
 ///
@@ -178,6 +195,19 @@ mod tests {
             line.starts_with("[receiver] safe_read failed to read 4 bytes: "),
             "{line}"
         );
+    }
+
+    /// WHY: both kinds of ssh connection go on from here. Without the time a silent
+    /// server holds the client for ever, and lost bytes break the stream.
+    #[test]
+    fn the_transfer_gets_the_timeout_and_what_was_read_ahead() {
+        let version = u32::from(ProtocolVersion::NEWEST.as_u8()).to_le_bytes();
+        let handshake =
+            perform_handshake_with_max(&mut &version[..], &mut Vec::new(), ProtocolVersion::NEWEST)
+                .expect("version exchange");
+        let handshake = after_version_exchange(handshake, b"early", Some(7));
+        assert_eq!(handshake.io_timeout, Some(7));
+        assert_eq!(handshake.buffered, b"early");
     }
 
     /// WHY: a user, or a script, that looks for rsync's exit code after `--timeout`

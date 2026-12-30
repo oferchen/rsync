@@ -193,13 +193,27 @@ impl IoTimeout {
         Err(self.expired(idle))
     }
 
-    /// `error`, or the timeout it stands for: a blocking socket reports the end
-    /// of its `SO_RCVTIMEO` or `SO_SNDTIMEO` as `WouldBlock`.
+    /// `error`, or the timeout it stands for, see [`IoTimeout::expiry`].
     pub(crate) fn or_expired(&self, error: io::Error) -> io::Error {
-        match self.limit() {
-            Some(limit) if error.kind() == io::ErrorKind::WouldBlock => self.expired(limit),
-            _ => error,
-        }
+        self.expiry(&error).unwrap_or(error)
+    }
+
+    /// The timeout as an error if `error` is the end of a wait that a blocking
+    /// connection limits by itself.
+    ///
+    /// A Unix socket reports the end of its `SO_RCVTIMEO` or `SO_SNDTIMEO` as
+    /// `WouldBlock`, a Windows socket and a QUIC stream as `TimedOut`. On Unix a
+    /// `TimedOut` with an error number is another thing: the network gave the
+    /// connection up. Windows has one number for both.
+    pub(crate) fn expiry(&self, error: &io::Error) -> Option<io::Error> {
+        let ended = match error.kind() {
+            io::ErrorKind::WouldBlock => true,
+            io::ErrorKind::TimedOut => cfg!(windows) || error.raw_os_error().is_none(),
+            _ => false,
+        };
+        self.limit()
+            .filter(|_| ended)
+            .map(|limit| self.expired(limit))
     }
 
     fn expired(&self, idle: Duration) -> io::Error {
@@ -219,6 +233,14 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+
+    /// `ETIMEDOUT`, on Windows `WSAETIMEDOUT`.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const NETWORK_TIMED_OUT: i32 = 110;
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+    const NETWORK_TIMED_OUT: i32 = 60;
+    #[cfg(windows)]
+    const NETWORK_TIMED_OUT: i32 = 10060;
 
     fn fake_clock() -> (Clock, Rc<Cell<Duration>>) {
         let base = Instant::now();
@@ -264,6 +286,24 @@ mod tests {
         let timeout = IoTimeout::new(None, "sender");
         let kept = timeout.or_expired(io::ErrorKind::WouldBlock.into());
         assert_eq!(kept.kind(), io::ErrorKind::WouldBlock);
+    }
+
+    /// WHY: a user who set `--timeout` looks for its line and exit code, on every
+    /// kind of connection. A network that gives up is something else, and there
+    /// rsync reports the failed read or write.
+    #[test]
+    fn a_timed_out_wait_is_the_timeout_and_a_lost_network_is_not() {
+        let line = "[sender] io timeout after 3 seconds -- exiting";
+        let timeout = IoTimeout::new(Some(3), "sender");
+        for kind in [io::ErrorKind::WouldBlock, io::ErrorKind::TimedOut] {
+            assert_eq!(timeout.or_expired(kind.into()).to_string(), line);
+        }
+        let lost = || io::Error::from_raw_os_error(NETWORK_TIMED_OUT);
+        assert_eq!(lost().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(timeout.expiry(&lost()).is_some(), cfg!(windows));
+        let none = IoTimeout::new(None, "sender");
+        assert!(none.expiry(&lost()).is_none());
+        assert!(none.expiry(&io::ErrorKind::TimedOut.into()).is_none());
     }
 
     /// WHY: a daemon tells the client its timeout after the transfer has begun.
