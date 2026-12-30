@@ -483,6 +483,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - Log: rsync 3.5.2's lines for connections, logins, refusals, transfers and deletions, each written in one piece, with all `log format` codes and the peer's address as given (#7060, #7395, #7677, #7679, #7680, #7697, #7892, #7936, #8058, #8059, #8123, #8135, #8136, #8138, #8147, #8155, #8159, #8160, #8165, #8217, #8226, #8272, #8400, #8787)
 - `daemon-seccomp` builds: the filter allows `getgroups`, `mknodat` and `readlink`, so group changes, special files and `--link-dest` symlinks work (#7547, #7589, #8201, #8917)
 - inetd mode uses the socket on standard input for both directions and writes nothing else to it (#8011, #8272)
+- **The systemd service of the deb and rpm packages works.** It stopped right after the start, and with its capability set every module was refused. It now starts like rsync's own. **Changed protection:** modules below `/home` and `/tmp` are served, new files without `--perms` get the usual mode (it was 600), and settings that go beyond rsync's service file are gone; add them with `systemctl edit oc-rsyncd.service` if you want them (#9929)
 - A failed `accept` no longer ends the daemon with the `macos-kqueue` feature, and Windows no longer lets a second process use the daemon's port (#8300, #8340)
 
 #### Attributes and ACLs

@@ -192,7 +192,7 @@ When a mandatory access control LSM (SELinux, AppArmor, Smack, Tomoyo) is presen
 | Immediately after `bind()` succeeds | `CAP_NET_BIND_SERVICE` dropped from effective, permitted, bounding sets | A worker compromised after bind cannot rebind 80, 443, or 22 to intercept traffic. |
 | Per-worker, at the same point Landlock engages | Every capability not in the per-module required set is dropped from all three sets | Workers run with the minimum capability surface needed; modules without `uid = root` end up with an empty capability set. |
 
-The full inventory of capabilities the daemon code path can request, together with the gating condition for each one, lives in `docs/design/lsm-cap-required-capabilities.md`. Distros packaging `oc-rsyncd` should consult that inventory when deciding which `AmbientCapabilities` line to ship in their default systemd unit.
+The full inventory of capabilities the daemon code path can request, together with the gating condition for each one, lives in `docs/design/lsm-cap-required-capabilities.md`. A systemd unit that starts the daemon as root needs no capability line. A `CapabilityBoundingSet=` must keep `CAP_SETUID`, `CAP_SETGID` and `CAP_SYS_CHROOT`, or every module is refused.
 
 ### Missing capability
 
