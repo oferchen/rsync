@@ -107,6 +107,10 @@ jobs:
           rsync --version | sed -n 1p
           python tools/server_pipes.py rows "rsync=$(command -v rsync)"
 
+      - name: Delta with full pipes
+        if: ${{ !cancelled() }}
+        run: python tools/server_pipes.py delta "before=$before_exe" "after=$after_exe"
+
       - name: Speed
         if: ${{ !cancelled() }}
         run: python tools/server_pipes.py speed "$after_exe" "before=$before_exe" "after=$after_exe"

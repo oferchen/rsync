@@ -3,6 +3,7 @@
 
 usage: server_pipes.py rows NAME=PROGRAM...
        server_pipes.py speed CLIENT NAME=PROGRAM...
+       server_pipes.py delta NAME=PROGRAM...
        server_pipes.py check
 
 Pipes of the server:
@@ -22,6 +23,10 @@ start1  1 KiB a second from the first byte on for 20 seconds, then the rest
 drop1   like slow1, but after 5 MB. A server on Windows gives up: it has gone over
         to whole buffers, and one of them takes longer than the timeout.
 
+delta: each program copies to and from itself where an old copy is there, without
+--timeout. Neither side reads while it writes on Windows, so both could wait for
+ever with full pipes.
+
 check: each kind of pipe with a small Python program as the server, to find a
 fault of this script before the long build.
 
@@ -36,6 +41,7 @@ import hashlib
 import itertools
 import json
 import os
+import shutil
 import signal
 import socket
 import statistics
@@ -548,6 +554,55 @@ def speed(client, programs):
     sys.exit("a copy differs" if wrong else 0)
 
 
+DELTA_LIMIT = 300
+
+
+def make_old_and_new(root):
+    """One file of 1 GiB, and 1,000 files of 1 MiB. The old ones differ in
+    half of each 256 KiB, so that both directions have much to carry."""
+    trees = []
+    for name, files, size in (("big", 1, 1 << 30), ("many", 1000, 1 << 20)):
+        new, old = root / name, root / f"{name}-old"
+        new.mkdir()
+        old.mkdir()
+        block = os.urandom((1 << 18) - 8)
+        for index in range(files):
+            with (new / f"f{index}").open("wb") as after, (old / f"f{index}").open("wb") as before:
+                for part in range(size >> 18):
+                    head = (index << 32 | part).to_bytes(8, "little")
+                    after.write(head + block)
+                    before.write(bytes(1 << 17) + block[(1 << 17) - 8 :])
+        trees.append((new, old))
+    return trees
+
+
+def delta(programs):
+    root = Path(tempfile.mkdtemp(prefix="pipes"))
+    stats = root / "stats"
+    for new, old in make_old_and_new(root):
+        copy = root / f"{new.name}-copy"
+        for (name, program), kind, route in itertools.product(programs, PIPES, ("pull", "push")):
+            shutil.copytree(old, copy, dirs_exist_ok=True)
+            source, target = f"{new.name}/", f"{copy.name}/"
+            operands = [f"host:{source}", target] if route == "pull" else [source, f"host:{target}"]
+            command = [program, "-rI", "--stats", "-e", shell_command("shell", kind), f"--rsync-path={program}"]
+            began = time.perf_counter()
+            with stats.open("wb") as output:
+                process = subprocess.Popen([*command, *operands], cwd=root, stdin=subprocess.DEVNULL, stdout=output)
+            try:
+                process.wait(DELTA_LIMIT)
+                took = time.perf_counter() - began
+                literal = [line for line in stats.read_text().splitlines() if line.startswith("Literal")]
+                text = f"code {process.returncode}, same {digest(copy) == digest(new)}, {took:.2f} s, {literal}"
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                text = f"NO END after {DELTA_LIMIT} s"
+                # The server and its shell end now, and let go of the files.
+                time.sleep(5)
+            print(f"delta | {name} | {new.name} | {kind} | {route} | {text}", flush=True)
+
+
 def named(items):
     return [tuple(item.split("=", 1)) for item in items]
 
@@ -560,6 +615,8 @@ if __name__ == "__main__":
         direct_shell(sys.argv[2])
     elif what == "rows":
         rows(named(sys.argv[2:]))
+    elif what == "delta":
+        delta(named(sys.argv[2:]))
     elif what == "check":
         check()
     elif what == "speed":
