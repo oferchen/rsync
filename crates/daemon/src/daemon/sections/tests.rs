@@ -1219,10 +1219,8 @@ fn refuse_emits_at_error_raw_pre_handshake() {
     // byte-for-byte matters because two interoperating tools must agree on the
     // exact refusal wire bytes; a stray EXIT line is a divergence from upstream.
     let (mut stream, capture) = build_stdio_stream_with_capture();
-    let mut limiter: Option<BandwidthLimiter> = None;
     send_error(
         &mut stream,
-        &mut limiter,
         &AtError::message("The server is configured to refuse --delete"),
         SessionExit::Aborted,
         &mut None,
@@ -1255,11 +1253,9 @@ fn a_pre_handshake_refusal_records_the_session_exit() {
         SessionExit::Refused(ExitCode::from_raw(RERR_UNSUPPORTED_EXIT_CODE)),
     ] {
         let (mut stream, capture) = build_stdio_stream_with_capture();
-        let mut limiter: Option<BandwidthLimiter> = None;
         let mut session_exit = None;
         send_error(
             &mut stream,
-            &mut limiter,
             &AtError::message("no path setting."),
             exit.clone(),
             &mut session_exit,
@@ -1284,11 +1280,9 @@ fn refuse_emits_msg_error_xfer_post_handshake() {
     // upstream: clientserver.c:1272,1296 - io_start_multiplex_out() runs at
     // OK, then rwrite(FERROR, ...) emits a MSG_ERROR_XFER frame.
     let (mut stream, capture) = build_stdio_stream_with_capture();
-    let mut limiter: Option<BandwidthLimiter> = None;
     let mut session_exit = None;
     send_multiplexed_error_and_exit(
         &mut stream,
-        &mut limiter,
         "@ERROR: The server is configured to refuse --compress",
         RERR_UNSUPPORTED_EXIT_CODE,
         &mut session_exit,

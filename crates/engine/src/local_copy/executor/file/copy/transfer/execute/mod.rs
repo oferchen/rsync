@@ -999,7 +999,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
 
             // Batch capture: for whole-file transfers (no delta), capture the
             // entire file content as token literals. Delta transfers already
-            // capture ops inline in flush_literal_chunk/copy_matched_block.
+            // capture ops inline in flush_literal_run/copy_matched_block.
             // upstream: match.c:match_sums() - whole-file path writes literals.
             if delta_signature.is_none() {
                 // upstream: match.c:485-488 - an append sends only the tail as literal.

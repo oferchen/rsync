@@ -42,6 +42,11 @@ impl IoTimeout {
         }
     }
 
+    /// The connection's clock.
+    pub(crate) fn now(&self) -> Instant {
+        (self.clock)()
+    }
+
     /// Bounds the connection at `secs` when no `--timeout` was set.
     ///
     /// upstream: io.c:1158-1160 - `if (!io_timeout) set_io_timeout(60);`.

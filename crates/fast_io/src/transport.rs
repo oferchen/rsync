@@ -68,6 +68,25 @@ pub trait Transport {
         timeout: Option<Duration>,
     ) -> io::Result<Readiness>;
 
+    /// Lets `period` pass without writing, for a caller that owes the
+    /// bandwidth limit some time. With `input` it ends early when input
+    /// becomes readable, and the [`Readiness`] says so; it never reports
+    /// output.
+    ///
+    /// Without `input` nothing is polled: a peer that is gone would end every
+    /// poll at once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Transport::wait`].
+    fn pause(&mut self, input: bool, period: Duration) -> io::Result<Readiness> {
+        if input {
+            return self.wait(true, false, Some(period));
+        }
+        std::thread::sleep(period);
+        Ok(Readiness::default())
+    }
+
     /// Pushes out anything the transport itself holds back. A descriptor
     /// holds nothing, so the default does nothing.
     ///
@@ -124,6 +143,12 @@ impl<R: io::Read, W: io::Write> Transport for BlockingStreams<R, W> {
             readable: input && !output,
             writable: output,
         })
+    }
+
+    /// A blocking stream cannot say whether input is there, so it only sleeps.
+    fn pause(&mut self, _input: bool, period: Duration) -> io::Result<Readiness> {
+        std::thread::sleep(period);
+        Ok(Readiness::default())
     }
 
     fn flush(&mut self) -> io::Result<()> {

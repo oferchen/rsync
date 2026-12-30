@@ -576,18 +576,10 @@ fn build_server_config(
 
             // upstream: options.c:3023-3029 - the daemon sender paces its own
             // outbound socket writes (io.c:1022-1023,1049-1050) at the client's forwarded
-            // `--bwlimit` capped by the daemon-wide bwlimit. `ctx.limiter`
-            // already holds that daemon-side cap, and it is the SAME limiter that
-            // throttles the pre-transfer `@RSYNCD:` text phase
-            // (session_runtime.rs `write_limited`); the bulk phase runs on the
-            // separate `run_server_with_handshake` writer stack, so carrying the
-            // rate here installs one limiter per phase with no double-throttle.
+            // `--bwlimit` capped by the daemon-wide bwlimit.
             // A receiver ignores this (main.c:1176), so it is set unconditionally.
-            {
-                let daemon_cap = ctx.limiter.as_ref().map(BandwidthLimiter::limit_bytes);
-                cfg.connection.bwlimit = bandwidth_limit_in_force(client_args, daemon_cap)
-                    .map(|rate| BandwidthLimitComponents::new(Some(rate)));
-            }
+            cfg.connection.bwlimit = bandwidth_limit_in_force(client_args, ctx.daemon_limit)
+                .map(|rate| BandwidthLimitComponents::new(Some(rate)));
 
             // upstream: clientserver.c:1237-1242 - `fake super = yes` on the
             // daemon module forces fake-super semantics and caps -XX at -X, so
@@ -639,7 +631,6 @@ fn build_server_config(
             let error = AtError::message(format!("failed to configure server: {err}"));
             send_error(
                 ctx.reader.get_mut(),
-                ctx.limiter,
                 &error,
                 SessionExit::Aborted,
                 ctx.session_exit_code,

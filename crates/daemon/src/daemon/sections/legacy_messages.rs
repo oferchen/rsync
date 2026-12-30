@@ -40,30 +40,17 @@ impl LegacyMessageCache {
         }
     }
 
-    fn write(
-        &self,
-        stream: &mut DaemonStream,
-        limiter: &mut Option<BandwidthLimiter>,
-        message: LegacyDaemonMessage<'_>,
-    ) -> io::Result<()> {
+    fn write(&self, stream: &mut DaemonStream, message: LegacyDaemonMessage<'_>) -> io::Result<()> {
         let rendered = self.render(message);
-        write_limited(stream, limiter, rendered.as_bytes())
+        stream.write_all(rendered.as_bytes())
     }
 
-    fn write_ok(
-        &self,
-        stream: &mut DaemonStream,
-        limiter: &mut Option<BandwidthLimiter>,
-    ) -> io::Result<()> {
-        write_limited(stream, limiter, &self.ok)
+    fn write_ok(&self, stream: &mut DaemonStream) -> io::Result<()> {
+        stream.write_all(&self.ok)
     }
 
-    fn write_exit(
-        &self,
-        stream: &mut DaemonStream,
-        limiter: &mut Option<BandwidthLimiter>,
-    ) -> io::Result<()> {
-        write_limited(stream, limiter, &self.exit)
+    fn write_exit(&self, stream: &mut DaemonStream) -> io::Result<()> {
+        stream.write_all(&self.exit)
     }
 }
 

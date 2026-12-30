@@ -21,39 +21,17 @@ impl RuntimeOptions {
         self.tcp_fastopen = mode;
     }
 
-    fn set_bandwidth_limit(&mut self, limit: Option<NonZeroU64>) -> Result<(), DaemonError> {
-        if self.bandwidth_limit_configured {
-            return Err(duplicate_argument("--bwlimit"));
-        }
-
-        self.bandwidth_limit = limit;
-        self.bandwidth_limit_configured = true;
-        Ok(())
-    }
-
     /// Records `--log-file`, overriding any value the config file's global
     /// `log file` already supplied.
     ///
     /// upstream: log.c:315-316 - `if (am_daemon && !logfile_name) logfile_name =
     /// lp_log_file(module_id)`. The command-line name is set first and the
     /// config value only fills a still-empty slot, so the CLI wins regardless
-    /// of the order `--log-file` and `--config` appear in. A second `--log-file`
-    /// is still a duplicate argument; only a config-sourced value yields.
-    fn set_log_file(&mut self, path: PathBuf) -> Result<(), DaemonError> {
-        if let Some(existing) = &self.log_file {
-            if !self.log_file_from_config {
-                return Err(duplicate_argument("--log-file"));
-            }
-
-            if existing == &path {
-                self.log_file_from_config = false;
-                return Ok(());
-            }
-        }
-
+    /// of the order `--log-file` and `--config` appear in. The last of several
+    /// `--log-file` options counts, as popt overwrites the name.
+    fn set_log_file(&mut self, path: PathBuf) {
         self.log_file = Some(path);
         self.log_file_from_config = false;
-        Ok(())
     }
 
     fn set_lock_file(&mut self, path: PathBuf) -> Result<(), DaemonError> {
@@ -103,8 +81,13 @@ impl RuntimeOptions {
         }
     }
 
+    /// Binds to `addr`, which has to suit an `--ipv4` or `--ipv6`. A family
+    /// that only came from an earlier address goes with that address, so the
+    /// last of several `--address` options counts.
     fn set_bind_address(&mut self, addr: IpAddr) -> Result<(), DaemonError> {
-        if let Some(family) = self.address_family {
+        if let Some(family) = self.address_family
+            && !self.family_from_address
+        {
             if !family.matches(addr) {
                 return Err(match family {
                     AddressFamily::Ipv4 => config_error(
@@ -117,6 +100,7 @@ impl RuntimeOptions {
             }
         } else {
             self.address_family = Some(AddressFamily::from_ip(addr));
+            self.family_from_address = true;
         }
 
         self.bind_address = addr;
@@ -153,6 +137,7 @@ impl RuntimeOptions {
         } else {
             self.address_family = Some(family);
         }
+        self.family_from_address = false;
 
         match family {
             AddressFamily::Ipv4 => {

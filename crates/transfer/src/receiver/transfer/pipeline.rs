@@ -338,9 +338,6 @@ impl ReceiverContext {
         candidates: &mut CandidateQueue,
         end_phase_after_requests: bool,
     ) -> io::Result<()> {
-        use crate::shared::TransferDeadline;
-
-        let deadline = self.config.stop_at.map(TransferDeadline::from_system_time);
         let setup = pass.setup();
         let mut phase_ended = false;
         loop {
@@ -351,9 +348,6 @@ impl ReceiverContext {
             // so the in-flight temp file is finalised per --partial /
             // --partial-dir.
             crate::shared::check_shutdown()?;
-            if deadline.as_ref().is_some_and(TransferDeadline::is_reached) {
-                break;
-            }
 
             self.fill_candidates(
                 feed,

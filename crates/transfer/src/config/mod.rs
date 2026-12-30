@@ -670,13 +670,9 @@ pub struct ServerConfig {
     pub trust_sender: bool,
     /// Optional wall-clock deadline for the transfer (`--stop-at` / `--stop-after`).
     ///
-    /// When set, the transfer stops gracefully at the next file boundary after
-    /// the deadline has passed. The current file finishes before stopping.
-    /// This mirrors upstream rsync's `--stop-at` / `--stop-after` / `--time-limit`
-    /// behavior.
-    ///
-    /// Deviation from upstream: upstream checks the deadline on every
-    /// `perform_io()` pass, so it can stop mid-file.
+    /// When set, the transfer ends with `RERR_TIMEOUT` once the deadline has
+    /// passed, also inside a file, as upstream's `--stop-at` / `--stop-after` /
+    /// `--time-limit` do.
     ///
     /// # Upstream Reference
     ///

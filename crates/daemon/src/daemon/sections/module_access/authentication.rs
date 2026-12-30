@@ -259,7 +259,6 @@ fn access_effective_read_only(module_read_only: bool, access: UserAccessLevel) -
 /// `DigestUnsupported` when negotiation found no mutual algorithm.
 fn perform_module_authentication(
     reader: &mut BufReader<DaemonStream>,
-    limiter: &mut Option<BandwidthLimiter>,
     module: &ModuleDefinition,
     peer_addr: &str,
     messages: &LegacyMessageCache,
@@ -301,7 +300,6 @@ fn perform_module_authentication(
         let stream = reader.get_mut();
         messages.write(
             stream,
-            limiter,
             LegacyDaemonMessage::AuthRequired {
                 challenge: Some(&challenge),
             },

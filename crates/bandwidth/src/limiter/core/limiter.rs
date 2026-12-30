@@ -130,6 +130,51 @@ impl BandwidthLimiter {
         self.register_with_clock(bytes, Instant::now)
     }
 
+    /// Records a completed write at `now` without sleeping, and returns how
+    /// long to wait before the next one: zero while less than 100 ms are owed.
+    ///
+    /// For a caller that can do something useful while it waits, such as
+    /// reading the peer's input. What it waits - or oversleeps - counts for the
+    /// next charge, because every charge deducts the time since the last one.
+    /// A zero-byte call is a no-op.
+    ///
+    /// upstream: io.c:sleep_for_bwlimit() up to its select().
+    #[must_use]
+    pub fn charge(&mut self, bytes: usize, now: Instant) -> Duration {
+        if bytes == 0 {
+            return Duration::ZERO;
+        }
+        let owed_us = self.charge_micros(bytes, now);
+        if owed_us < MINIMUM_SLEEP_MICROS {
+            Duration::ZERO
+        } else {
+            duration_from_microseconds(owed_us)
+        }
+    }
+
+    /// Adds `bytes` to the debt, deducts what the time since the last write
+    /// allows, and returns the microseconds the rest is worth.
+    fn charge_micros(&mut self, bytes: usize, now: Instant) -> u128 {
+        self.total_written = self.total_written.saturating_add(bytes as u128);
+
+        let bytes_per_second = u128::from(self.limit_bytes.get());
+
+        let mut elapsed_us = self.simulated_elapsed_us;
+        if let Some(previous) = self.last_instant {
+            let elapsed = now.duration_since(previous);
+            let measured = elapsed.as_micros().min(u128::from(u64::MAX));
+            elapsed_us = elapsed_us.saturating_add(measured);
+        }
+        self.simulated_elapsed_us = 0;
+        self.last_instant = Some(now);
+        if elapsed_us > 0 {
+            let allowed = elapsed_us.saturating_mul(bytes_per_second) / MICROS_PER_SECOND;
+            self.total_written = self.total_written.saturating_sub(allowed);
+        }
+
+        self.total_written.saturating_mul(MICROS_PER_SECOND) / bytes_per_second
+    }
+
     /// [`register`](Self::register) with the clock supplied by the caller.
     ///
     /// `now` is read once before the sleep decision and, when the limiter
@@ -145,31 +190,10 @@ impl BandwidthLimiter {
             return super::super::LimiterSleep::default();
         }
 
-        self.total_written = self.total_written.saturating_add(bytes as u128);
-
         let start = now();
-        let bytes_per_second = u128::from(self.limit_bytes.get());
-
-        let mut elapsed_us = self.simulated_elapsed_us;
-        if let Some(previous) = self.last_instant {
-            let elapsed = start.duration_since(previous);
-            let measured = elapsed.as_micros().min(u128::from(u64::MAX));
-            elapsed_us = elapsed_us.saturating_add(measured);
-        }
-        self.simulated_elapsed_us = 0;
-        if elapsed_us > 0 {
-            let allowed = elapsed_us.saturating_mul(bytes_per_second) / MICROS_PER_SECOND;
-            if allowed >= self.total_written {
-                self.total_written = 0;
-            } else {
-                self.total_written -= allowed;
-            }
-        }
-
-        let sleep_us = self.total_written.saturating_mul(MICROS_PER_SECOND) / bytes_per_second;
+        let sleep_us = self.charge_micros(bytes, start);
 
         if sleep_us < MINIMUM_SLEEP_MICROS {
-            self.last_instant = Some(start);
             return super::super::LimiterSleep::default();
         }
 
@@ -193,6 +217,7 @@ impl BandwidthLimiter {
             self.simulated_elapsed_us = sleep_us - elapsed_us;
         }
         let remaining_us = sleep_us.saturating_sub(elapsed_us);
+        let bytes_per_second = u128::from(self.limit_bytes.get());
         let leftover = remaining_us.saturating_mul(bytes_per_second) / MICROS_PER_SECOND;
 
         self.total_written = leftover;

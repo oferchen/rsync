@@ -475,7 +475,6 @@ impl GeneratorContext {
         progress: &mut Option<&mut dyn super::super::super::TransferProgressCallback>,
         itemize: &mut Option<&mut dyn super::super::super::ItemizeCallback>,
     ) -> io::Result<TransferLoopResult> {
-        use super::super::super::shared::TransferDeadline;
         use super::super::delta::updating_basis_file;
         use super::super::delta_context::SenderDeltaContext;
         use super::super::protocol_io::{refuse_sum_allocation, signature_read_lull_mod};
@@ -496,8 +495,6 @@ impl GeneratorContext {
         } else {
             1
         };
-
-        let deadline = self.config.stop_at.map(TransferDeadline::from_system_time);
 
         let mut files_transferred = 0;
         // upstream: sender.c:695 - stats.total_transferred_size += F_LENGTH(file),
@@ -1635,18 +1632,6 @@ impl GeneratorContext {
                     &mut ndx_write_codec,
                     &mut flist_done_remaining,
                 )?;
-            }
-
-            // Check deadline at file boundary after sending each file.
-            // Upstream rsync (io.c:892) hard-exits via exit_cleanup(RERR_TIMEOUT).
-            // We return an error to match: the sender cannot gracefully stop because
-            // the receiver has already sent pending file requests that expect responses.
-            // The error propagates up, causing the connection to close and the remote
-            // side to detect the closed pipe and clean up.
-            if let Some(ref dl) = deadline
-                && dl.is_reached()
-            {
-                return Err(TransferDeadline::as_io_error());
             }
         }
 

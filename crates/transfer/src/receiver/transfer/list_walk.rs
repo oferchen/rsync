@@ -28,7 +28,6 @@ use crate::receiver::directory::FailedDirectories;
 use crate::receiver::file_list::DirSlot;
 use crate::receiver::stats::TransferStats;
 use crate::receiver::{PipelineSetup, ReceiverContext};
-use crate::shared::TransferDeadline;
 use crate::writer::MsgInfoSender;
 
 /// What the walk has asked for and not finished.
@@ -245,7 +244,6 @@ pub(super) struct ListWalk<'s> {
     setup: &'s PipelineSetup,
     pipeline_config: PipelineConfig,
     mode: ReceiverMode,
-    deadline: Option<TransferDeadline>,
     /// The transfer requests, opened with the first one.
     pass: Option<TransferPass<'s>>,
     /// The rows of a run that transfers nothing.
@@ -272,7 +270,6 @@ impl<'s> ListWalk<'s> {
             setup,
             pipeline_config,
             mode: ctx.select_mode(),
-            deadline: ctx.config.stop_at.map(TransferDeadline::from_system_time),
             pass: None,
             rows: EchoPacing::default(),
             work_dirs: WorkDirs::new(ctx, &setup.dest_dir),
@@ -509,13 +506,6 @@ impl<'s> ListWalk<'s> {
         )?;
         while queue.len() > 0 {
             crate::shared::check_shutdown()?;
-            if self
-                .deadline
-                .as_ref()
-                .is_some_and(TransferDeadline::is_reached)
-            {
-                break;
-            }
             let pass = self.open_pass(ctx)?;
             if pass.has_ended() {
                 break;

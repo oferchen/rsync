@@ -390,6 +390,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A push with nothing to send to a destination that does not exist exits 0, or 23 for a missing source, not 3 (#9179)
 - A pull or push whose destination cannot be used stops with exit 3 or 11 and rsync's message before any transfer, also with `-n` (#8287, #8344, #8404)
 - A file that fails its check is sent again before the receiver waits for more directories. With more than about 1,000 entries behind it, a push or pull did not end; oc-rsync 0.6.4 exited 2 or 12 for any such file (#9696)
+- `--stop-at` and `--stop-after` end a push or pull at that time with exit code 30, as rsync does. They waited for the end of the current file, which took hours with a large file and a low `--bwlimit`. With `--bwlimit`, Ctrl-C no longer waits until buffered output is written (#9817)
 
 #### Working with other rsync versions
 
@@ -424,6 +425,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - `--fake-super` with `--backup` keeps the type of a replaced FIFO, socket or device in a backup on another filesystem (#9436)
 - `--no-zero-copy` and `--no-whole-file` are honoured by the copy, and io_uring reports short writes (#7482, #7537, #7749)
 - A missing directory without a default ACL no longer gives a warning about the umask (#8903)
+- `--no-whole-file` copies a changed part in pieces, as rsync does. It held the part in memory until the next match, so memory use grew with it, and `--bwlimit` wrote it at full speed and then paused once for all of it; Ctrl-C had to wait for that pause (#9816)
 
 #### Deletion
 
@@ -481,6 +483,8 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - `daemon-seccomp` builds: the filter allows `getgroups`, `mknodat` and `readlink`, so group changes, special files and `--link-dest` symlinks work (#7547, #7589, #8201, #8917)
 - inetd mode uses the socket on standard input for both directions and writes nothing else to it (#8011, #8272)
 - A failed `accept` no longer ends the daemon with the `macos-kqueue` feature, and Windows no longer lets a second process use the daemon's port (#8300, #8340)
+- A daemon's `--bwlimit` applies to transfers only, as in rsync. It also slowed down the greeting, the `motd file`, the module list and the login lines (#9818)
+- The last of several `--bwlimit`, `--log-file` or `--address` options of a daemon counts, as in rsync; it refused to start. A bad number in `--bwlimit` or `--port` is refused with the text of rsync (#9819)
 
 #### Attributes and ACLs
 

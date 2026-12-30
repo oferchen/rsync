@@ -136,7 +136,6 @@ fn apply_privilege_restrictions_with_upstream_errors(
         let error = AtError::message("session is not isolated from the daemon");
         send_error(
             ctx.reader.get_mut(),
-            ctx.limiter,
             &error,
             SessionExit::Aborted,
             ctx.session_exit_code,
@@ -179,7 +178,6 @@ fn apply_privilege_restrictions_with_upstream_errors(
                 log_message(log_sink, &message);
                 send_error(
                     ctx.reader.get_mut(),
-                    ctx.limiter,
                     &error,
                     SessionExit::Aborted,
                     ctx.session_exit_code,
@@ -221,7 +219,6 @@ fn apply_privilege_restrictions_with_upstream_errors(
                 };
                 send_error(
                     ctx.reader.get_mut(),
-                    ctx.limiter,
                     &error,
                     SessionExit::Aborted,
                     ctx.session_exit_code,
@@ -313,7 +310,6 @@ fn apply_privilege_restrictions_with_upstream_errors(
         let error = drop_failure_reply(err.call);
         send_error(
             ctx.reader.get_mut(),
-            ctx.limiter,
             &error,
             SessionExit::Aborted,
             ctx.session_exit_code,
@@ -402,7 +398,6 @@ fn enter_unchrooted_module_root(
             log_raw_line(log_sink, flog.as_bytes());
             send_error(
                 ctx.reader.get_mut(),
-                ctx.limiter,
                 &AtError::ChdirFailed,
                 SessionExit::Aborted,
                 ctx.session_exit_code,
@@ -579,7 +574,6 @@ fn validate_module_path(
     }
     send_error(
         ctx.reader.get_mut(),
-        ctx.limiter,
         &error,
         SessionExit::Aborted,
         ctx.session_exit_code,

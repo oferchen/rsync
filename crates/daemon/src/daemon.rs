@@ -41,10 +41,11 @@ use core::{
         DaemonAuthDigest, daemon_auth_digest_by_name, negotiate_server_daemon_digest,
         supported_daemon_digest_list, verify_daemon_auth_response,
     },
-    bandwidth::{BandwidthLimitComponents, BandwidthLimiter, parse_bandwidth_limit},
+    bandwidth::{BandwidthLimitComponents, parse_bandwidth_limit},
     branding::{self, Brand, manifest},
     exit_code::ExitCode,
     message::{Message, Role},
+    popt_number::{OVERFLOW, parse_popt_int, parse_popt_port},
     rsync_error, rsync_info, rsync_warning,
     server::{
         DaemonFileLog, DaemonLog, DaemonLogRow, HandshakeResult, ReferenceDirectory,

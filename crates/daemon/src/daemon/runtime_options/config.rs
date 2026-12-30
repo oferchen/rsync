@@ -126,6 +126,7 @@ impl RuntimeOptions {
                 Ok(addr) => {
                     self.bind_address = addr;
                     self.address_family = Some(AddressFamily::from_ip(addr));
+                    self.family_from_address = true;
                 }
                 Err(failure) => self.bind_address_failure = Some(failure),
             }

@@ -128,10 +128,6 @@ impl RuntimeOptions {
         self.brand
     }
 
-    pub(super) fn bandwidth_limit_configured(&self) -> bool {
-        self.bandwidth_limit_configured
-    }
-
     pub(super) fn bind_address(&self) -> IpAddr {
         self.bind_address
     }

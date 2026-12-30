@@ -116,7 +116,6 @@ fn refuse_post_handshake(
     if !ctx.reader.get_ref().is_remote_shell() {
         return send_multiplexed_error_and_exit(
             ctx.reader.get_mut(),
-            ctx.limiter,
             refusal.cause,
             refusal.exit_code,
             ctx.session_exit_code,
@@ -145,7 +144,7 @@ fn refuse_post_handshake(
     *ctx.session_exit_code = Some(SessionExit::Reported(exit));
     write_stderr_copy(&mut io::stderr().lock(), &output.stderr);
     let stream = ctx.reader.get_mut();
-    write_limited(stream, ctx.limiter, &output.frames)?;
+    stream.write_all(&output.frames)?;
     stream.flush()?;
     linger_before_close(RefusalPhase::PostHandshake);
     Ok(())

@@ -1190,6 +1190,12 @@ fn run_server_on_core(
     // token decompression, as upstream's `stats.total_read` (io.c:1002).
     let bytes_received_counter = bytes_read.unwrap_or_default();
     iobuf::Core::start_buffering(&core, std::sync::Arc::clone(&bytes_received_counter));
+    // upstream: io.c perform_io() checks `stop_at_utime`; safe_read(), which
+    // protocol setup uses, does not.
+    iobuf::Core::stop_at(
+        &core,
+        config.stop_at.map(TransferDeadline::from_system_time),
+    );
     let mut reader = reader::ServerReader::new_plain(stdin);
 
     // upstream: io.c:1862-1863 - only the client receiver adopts a
@@ -1512,6 +1518,7 @@ fn run_server_on_core(
     match outcome {
         Ok(stats) => Ok(stats),
         Err(error) => {
+            iobuf::Core::begin_exit(&core);
             // upstream: generator.c:2091-2093 - the parent-dir abort exits from
             // the generator process, so cleanup.c:267 sees `am_receiver` clear.
             let exit_reader = match role {

@@ -131,9 +131,7 @@ fn handle_session(
     }
 
     match style {
-        SessionStyle::Binary => {
-            handle_binary_session(stream, daemon_limit, log_sink).map(|()| None)
-        }
+        SessionStyle::Binary => handle_binary_session(stream, log_sink).map(|()| None),
         SessionStyle::Legacy => {
             // upstream: clientserver.c - the per-connection child owns its own
             // `exit_cleanup()`, so the code is the child's exit status and never
@@ -305,30 +303,6 @@ enum SessionStyle {
     Binary,
 }
 
-/// Writes `payload` to `stream`, respecting the optional bandwidth limiter.
-///
-/// When a limiter is active, the payload is split into recommended-size
-/// chunks and each chunk is registered with the limiter before sending.
-/// When no limiter is present, the payload is written in a single call.
-fn write_limited(
-    stream: &mut DaemonStream,
-    limiter: &mut Option<BandwidthLimiter>,
-    payload: &[u8],
-) -> io::Result<()> {
-    if let Some(limiter) = limiter {
-        let mut remaining = payload;
-        while !remaining.is_empty() {
-            let chunk_len = limiter.recommended_read_size(remaining.len());
-            stream.write_all(&remaining[..chunk_len])?;
-            let _ = limiter.register(chunk_len);
-            remaining = &remaining[chunk_len..];
-        }
-        Ok(())
-    } else {
-        stream.write_all(payload)
-    }
-}
-
 /// How a daemon session ended when it ended with a non-zero status.
 ///
 /// Upstream's per-connection child ends in `exit_cleanup()`, whose
@@ -466,7 +440,6 @@ fn handle_legacy_session(
         daemon_timeout,
     } = params;
     let mut reader = BufReader::new(stream);
-    let mut limiter = BandwidthLimitComponents::new(daemon_limit).into_limiter();
     // DIS-4.a R3: borrow the process-wide cache instead of rebuilding the
     // `@RSYNCD: OK\n` / `@RSYNCD: EXIT\n` boxes per accepted connection.
     let messages = LegacyMessageCache::shared();
@@ -478,11 +451,11 @@ fn handle_legacy_session(
     // DIS-4.a R2: write the cached newest-protocol greeting bytes directly,
     // skipping the per-accept `format!`/`push_str` chain.
     // upstream: clientserver.c:493 output_daemon_greeting
-    write_limited(
-        reader.get_mut(),
-        &mut limiter,
-        cached_legacy_daemon_greeting(),
-    )?;
+    // upstream: io.c write_buf() - everything before the transfer is written
+    // directly; `--bwlimit` paces what io_start_buffering_out() buffers.
+    reader
+        .get_mut()
+        .write_all(cached_legacy_daemon_greeting())?;
 
     // upstream: clientserver.c:220-232 exchange_protocols() - immediately after
     // the greeting the daemon dumps the MOTD file verbatim and appends a single
@@ -492,10 +465,10 @@ fn handle_legacy_session(
     // @ERROR refusal for an unknown module.
     if !motd_lines.is_empty() {
         for line in motd_lines {
-            write_limited(reader.get_mut(), &mut limiter, line.as_bytes())?;
-            write_limited(reader.get_mut(), &mut limiter, b"\n")?;
+            reader.get_mut().write_all(line.as_bytes())?;
+            reader.get_mut().write_all(b"\n")?;
         }
-        write_limited(reader.get_mut(), &mut limiter, b"\n")?;
+        reader.get_mut().write_all(b"\n")?;
     }
 
     let mut request = None;
@@ -558,8 +531,8 @@ fn handle_legacy_session(
         if negotiated_protocol.is_none()
             && let Some(error) = reject_malformed_client_greeting(&line)
         {
-            write_limited(reader.get_mut(), &mut limiter, error.line().as_bytes())?;
-            write_limited(reader.get_mut(), &mut limiter, b"\n")?;
+            reader.get_mut().write_all(error.line().as_bytes())?;
+            reader.get_mut().write_all(b"\n")?;
             reader.get_mut().flush()?;
             // FSM: -> Closing after the fatal @ERROR refusal.
             // upstream: clientserver.c:236-267 - every greeting refusal in
@@ -662,11 +635,9 @@ fn handle_legacy_session(
             match early_input_length(&line) {
                 EarlyInputLength::Absent => {}
                 EarlyInputLength::Invalid => {
-                    write_limited(
-                        reader.get_mut(),
-                        &mut limiter,
-                        b"@ERROR: invalid early_input length\n",
-                    )?;
+                    reader
+                        .get_mut()
+                        .write_all(b"@ERROR: invalid early_input length\n")?;
                     reader.get_mut().flush()?;
                     // FSM: -> Closing after the fatal @ERROR refusal.
                     // upstream: clientserver.c:1648-1651 `return -1`.
@@ -769,7 +740,7 @@ fn handle_legacy_session(
                 &peer,
             );
         }
-        respond_with_module_list(reader.get_mut(), &mut limiter, modules, messages)?;
+        respond_with_module_list(reader.get_mut(), modules, messages)?;
     } else if request.starts_with('#') {
         // upstream: clientserver.c:1520-1524 - `if (*line == '#') { io_printf(
         // f_out, "@ERROR: Unknown command '%s'\n", line); return -1; }`. A
@@ -783,7 +754,6 @@ fn handle_legacy_session(
         // upstream: clientserver.c:1668 `return -1`.
         send_error(
             reader.get_mut(),
-            &mut limiter,
             &error,
             SessionExit::Aborted,
             &mut session_exit_code,
@@ -791,7 +761,7 @@ fn handle_legacy_session(
     } else {
         respond_with_module_request(
             &mut reader,
-            &mut limiter,
+            daemon_limit,
             modules,
             &request,
             &peer,
@@ -868,20 +838,9 @@ fn early_input_length(line: &str) -> EarlyInputLength {
 }
 
 fn handle_binary_session(
-    stream: DaemonStream,
-    daemon_limit: Option<NonZeroU64>,
-    log_sink: Option<SharedLogSink>,
-) -> io::Result<()> {
-    handle_binary_session_internal(stream, daemon_limit, log_sink)
-}
-
-fn handle_binary_session_internal(
     mut stream: DaemonStream,
-    daemon_limit: Option<NonZeroU64>,
     log_sink: Option<SharedLogSink>,
 ) -> io::Result<()> {
-    let mut limiter = BandwidthLimitComponents::new(daemon_limit).into_limiter();
-
     let mut client_bytes = [0u8; 4];
     stream.read_exact(&mut client_bytes)?;
     // upstream: io.c read_int() uses IVAL which is little-endian
@@ -908,7 +867,7 @@ fn handle_binary_session_internal(
     let exit_code = u32::try_from(FEATURE_UNAVAILABLE_EXIT_CODE).unwrap_or_default();
     MessageFrame::new(MessageCode::ErrorExit, exit_code.to_le_bytes().to_vec())?
         .encode_into_writer(&mut frames)?;
-    write_limited(&mut stream, &mut limiter, &frames)?;
+    stream.write_all(&frames)?;
     stream.flush()?;
 
     if let Some(log) = log_sink.as_ref() {
@@ -1025,6 +984,63 @@ mod session_runtime_tests {
         };
         assert_eq!(params.peer_host.as_deref(), Some("example.com"));
         assert!(params.reverse_lookup);
+    }
+
+    /// Runs one session over captured streams against a daemon limited to
+    /// 1 KiB/s and returns what the client received.
+    fn limited_session(motd: &[String], request: &str) -> String {
+        struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl io::Write for Capture {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().expect("capture").extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let input = format!("@RSYNCD: 32.0 sha512 md5\n{request}\n");
+        let stream = DaemonStream::stdio(crate::daemon_stream::StdioPair::new(
+            Box::new(io::Cursor::new(input.into_bytes())),
+            Box::new(Capture(Arc::clone(&sent))),
+        ));
+        let params = LegacySessionParams {
+            modules: &[],
+            motd_lines: motd,
+            daemon_limit: NonZeroU64::new(1024),
+            log_sink: None,
+            peer_host: None,
+            reverse_lookup: false,
+            daemon_timeout: None,
+        };
+        let peer = PeerAddress::from_socket(SocketAddr::from(([127, 0, 0, 1], 1)));
+        handle_legacy_session(stream, peer, params).expect("the session ends");
+        let sent = sent.lock().expect("capture");
+        String::from_utf8(sent.clone()).expect("the session is text")
+    }
+
+    /// A daemon's `--bwlimit` is for transfers. The greeting, the motd, the
+    /// module list and a refusal go out at once: a long motd must not keep a
+    /// client waiting for seconds before it can even send its request.
+    ///
+    /// upstream: io.c write_buf() writes directly until
+    /// io_start_buffering_out() has been called, which happens when the
+    /// transfer starts; only perform_io() calls sleep_for_bwlimit().
+    #[test]
+    fn the_texts_before_a_transfer_are_not_paced() {
+        let mut pauses = ::core::bandwidth::recorded_sleep_session();
+        pauses.clear();
+        let motd = vec!["m".repeat(2048)];
+
+        let listing = limited_session(&motd, "#list");
+        assert!(listing.contains(&motd[0]), "{listing}");
+        assert!(listing.ends_with("@RSYNCD: EXIT\n"), "{listing}");
+        let refusal = limited_session(&motd, "nosuchmodule");
+        assert!(refusal.contains("@ERROR: Unknown module"), "{refusal}");
+
+        assert!(pauses.take().is_empty(), "the daemon paused");
     }
 
     #[test]

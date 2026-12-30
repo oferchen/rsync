@@ -1797,6 +1797,41 @@ mod tests {
         }
     }
 
+    /// A stop request ends the copy at the next `--bwlimit` pause, not after
+    /// everything that was charged has been paid for.
+    ///
+    /// upstream: io.c perform_io() checks `got_kill_signal` once per write.
+    #[test]
+    fn a_stop_request_is_seen_between_two_bandwidth_pauses() {
+        struct ClearStop;
+        impl Drop for ClearStop {
+            fn drop(&mut self) {
+                fast_io::signal::reset_shutdown_for_testing();
+            }
+        }
+
+        let options = LocalCopyOptions::new().bandwidth_limit(std::num::NonZeroU64::new(64 * 1024));
+        let mut context = CopyContext::new(
+            LocalCopyExecution::Apply,
+            options,
+            None,
+            std::path::PathBuf::from("."),
+        );
+        take_limiter_bytes_charged();
+        let _clear = ClearStop;
+        fast_io::signal::mark_shutdown();
+
+        let error = context
+            .register_limiter_bytes(64 * 1024)
+            .expect_err("the copy was asked to stop");
+
+        assert!(
+            matches!(error.kind(), LocalCopyErrorKind::Interrupted),
+            "{error:?}"
+        );
+        assert_eq!(take_limiter_bytes_charged(), 8 * 1024, "one piece");
+    }
+
     /// `--bwlimit` is charged the bytes of the token stream the run writes -
     /// the deflated data in its token framing - which is also the count
     /// `--stats` reports. It is not charged the length of a separate zlib

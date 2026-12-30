@@ -196,23 +196,56 @@ fn short_final_block_len(index: &DeltaSignatureIndex, block_len: usize) -> Optio
     (len > 0 && len < block_len).then_some(len)
 }
 
-/// Sends the literal backlog the way upstream's early flush does, returning
-/// the number of bytes moved into a new `Literal` token.
+/// The offset at which a scan of `source_len` bytes ends, for
+/// [`early_literal_flush`]. `None` for a basis without blocks.
 ///
-/// `pending` holds the bytes from the end of the previous match (upstream's
-/// `last_match`) up to `window_start`, the offset the scan is leaving. Once
-/// that backlog reaches `blength + CHUNK_SIZE` and more than `CHUNK_SIZE`
-/// offsets remain before `scan_end`, everything except the last `blength`
-/// bytes goes out as one literal run. The wire writer cuts the token at
+/// upstream: match.c `hash_search()` - `end = len + 1 -
+/// s->sums[s->count-1].len`.
+#[must_use]
+pub fn literal_scan_end(index: &DeltaSignatureIndex, source_len: u64) -> Option<u64> {
+    let last = index.block_count().checked_sub(1)?;
+    Some((source_len + 1).saturating_sub(index.block(last).len() as u64))
+}
+
+/// How many bytes of the literal backlog to send before the scan goes on; 0
+/// while the backlog may still grow.
+///
+/// The one decision that bounds the memory of an unmatched run, for the
+/// sender's token stream and for a local copy alike. `backlog` counts the
+/// bytes from the end of the previous match (upstream's `last_match`) up to
+/// `window_start`, the offset the scan is leaving. Once it reaches `blength +
+/// CHUNK_SIZE` and more than `CHUNK_SIZE` offsets remain before `scan_end`,
+/// everything except the last `blength` bytes goes out as one literal run. On
+/// a plain literal run each flush is exactly one chunk; after a collision skip
+/// the backlog jumps by `blength - 1` bytes, so a flush can carry a chunk plus
+/// a short piece, as upstream's does.
+///
+/// `scan_end` is [`literal_scan_end`]; `None` (no source length known) flushes
+/// whenever the backlog is large enough.
+///
+/// upstream: match.c `hash_search()` - `if (backup >= s->blength+CHUNK_SIZE &&
+/// end-offset > CHUNK_SIZE) matched(f, s, buf, offset - s->blength, -2);`
+#[inline]
+#[must_use]
+pub const fn early_literal_flush(
+    backlog: usize,
+    block_len: usize,
+    window_start: u64,
+    scan_end: Option<u64>,
+) -> usize {
+    if backlog < block_len + CHUNK_SIZE {
+        return 0;
+    }
+    match scan_end {
+        Some(end) if end.saturating_sub(window_start) <= CHUNK_SIZE as u64 => 0,
+        _ => backlog - block_len,
+    }
+}
+
+/// Moves what [`early_literal_flush`] releases into a new `Literal` token,
+/// returning the number of bytes moved. The wire writer cuts the token at
 /// `CHUNK_SIZE` from its own start, as `simple_send_token()` does
-/// (token.c:316-330). On a plain literal run each flush is exactly one chunk;
-/// after a collision skip the backlog jumps by `blength - 1` bytes, so a flush
-/// can carry a chunk plus a short piece, as upstream's does.
-///
-/// `scan_end` is upstream's `end = len + 1 - s->sums[s->count-1].len`; `None`
-/// (no source length known) flushes whenever the backlog is large enough.
-///
-/// upstream: match.c:427-428 `hash_search()`
+/// (token.c:316-330).
 fn flush_literal_backlog(
     pending: &mut Vec<u8>,
     tokens: &mut Vec<DeltaToken<'static>>,
@@ -220,12 +253,10 @@ fn flush_literal_backlog(
     window_start: u64,
     scan_end: Option<u64>,
 ) -> u64 {
-    if pending.len() < block_len + CHUNK_SIZE
-        || scan_end.is_some_and(|end| end.saturating_sub(window_start) <= CHUNK_SIZE as u64)
-    {
+    let sent = early_literal_flush(pending.len(), block_len, window_start, scan_end);
+    if sent == 0 {
         return 0;
     }
-    let sent = pending.len() - block_len;
     let mut rest = Vec::with_capacity(block_len + CHUNK_SIZE);
     rest.extend_from_slice(&pending[sent..]);
     pending.truncate(sent);
@@ -712,12 +743,7 @@ impl DeltaGenerator {
         // (match.c:386-400, :431), so a landing on the short final block's
         // offset leaves that block literal.
         let mut skip_landing: Option<u64> = None;
-        // upstream: match.c:218 `end = len + 1 - s->sums[s->count-1].len`, the
-        // bound the early literal flush tests against.
-        let scan_end = self
-            .source_len
-            .zip(index.block_count().checked_sub(1))
-            .map(|(len, last)| (len + 1).saturating_sub(index.block(last).len() as u64));
+        let scan_end = self.source_len.and_then(|len| literal_scan_end(index, len));
         // Chain entries upstream unlinked for the rest of this file under
         // `--inplace`; see `DeltaSignatureIndex::find_match_inplace`.
         let mut unlinked = vec![

@@ -13,6 +13,7 @@ use std::ffi::OsString;
 use clap::Command as ClapCommand;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 
+use core::popt_number::{BAD_NUMBER, OVERFLOW, parse_popt_int, parse_popt_port};
 use core::server::server_argv::{
     PlatformOption, unsupported_long_option, unsupported_short_option,
 };
@@ -24,12 +25,6 @@ const MISSING_ARGUMENT: &str = "missing argument";
 
 /// upstream: popt/popt.c:1645 `POPT_ERROR_UNWANTEDARG`.
 const UNWANTED_ARGUMENT: &str = "option does not take an argument";
-
-/// upstream: popt/popt.c:1657 `POPT_ERROR_BADNUMBER`.
-const BAD_NUMBER: &str = "invalid numeric value";
-
-/// upstream: popt/popt.c:1659 `POPT_ERROR_OVERFLOW`.
-const OVERFLOW: &str = "number too large or too small";
 
 /// The popt argument types that read a number.
 #[derive(Clone, Copy)]
@@ -71,52 +66,6 @@ const POPT_NUMBER_OPTIONS: &[(&str, PoptNumber)] = &[
     ("protocol", PoptNumber::Int),
     ("checksum-seed", PoptNumber::Int),
 ];
-
-/// Reads a value the way popt reads a `POPT_ARG_INT`.
-///
-/// upstream: popt/popt.c:1099-1114 `poptParseInteger()` reads the value with
-/// `strtoll(val, &end, 0)` - optional leading whitespace and sign, then a hex
-/// (`0x`), octal (leading `0`) or decimal number - and rejects any unparsed
-/// tail; popt.c:1167-1170 then refuses a value outside `int`. The error strings
-/// are popt.c:1656-1659 `poptStrerror()`. An empty value converts nothing and
-/// leaves `end` at a NUL, so popt accepts it as 0.
-pub(crate) fn parse_popt_int(value: &str) -> Result<i32, &'static str> {
-    if value.is_empty() {
-        return Ok(0);
-    }
-    let unsigned = value.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
-    let (negative, unsigned) = match unsigned.as_bytes().first() {
-        Some(b'-') => (true, &unsigned[1..]),
-        Some(b'+') => (false, &unsigned[1..]),
-        _ => (false, unsigned),
-    };
-    let (radix, digits) = match unsigned
-        .strip_prefix("0x")
-        .or_else(|| unsigned.strip_prefix("0X"))
-    {
-        Some(hex) if hex.starts_with(|c: char| c.is_ascii_hexdigit()) => (16, hex),
-        _ if unsigned.len() > 1 && unsigned.starts_with('0') => (8, &unsigned[1..]),
-        _ => (10, unsigned),
-    };
-    if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
-        return Err(BAD_NUMBER);
-    }
-    // A magnitude beyond i64 saturates in strtoll and is then out of int range.
-    let magnitude = i64::from_str_radix(digits, radix).map_err(|_| OVERFLOW)?;
-    let signed = if negative { -magnitude } else { magnitude };
-    i32::try_from(signed).map_err(|_| OVERFLOW)
-}
-
-/// Reads a `--port` value: a number popt accepts that is also a TCP port.
-///
-/// A deliberate difference from rsync 3.5.2, which checks no range: it turns
-/// a negative port into the default (main.c:1803-1804) and hands any other
-/// value to getaddrinfo() in decimal (socket.c:396), where glibc keeps the low
-/// 16 bits and `--port=70000` dials 4464. A value outside 0-65535 is refused
-/// here instead, with popt's overflow text, as upstream has no line for it.
-pub(crate) fn parse_popt_port(value: &str) -> Result<u16, &'static str> {
-    u16::try_from(parse_popt_int(value)?).map_err(|_| OVERFLOW)
-}
 
 /// Refuses an option this platform cannot honour and a number popt would
 /// refuse, whichever comes first, and otherwise returns `argv` with every
