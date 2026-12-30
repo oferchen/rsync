@@ -1,0 +1,62 @@
+# Windows only: the tests are not built anywhere else.
+nextest = ["-p", "transfer", "-E", "test(windows_special_skip)"]
+
+[[mutant]]
+name = "a node that cannot be made is no error"
+file = "crates/transfer/src/receiver/directory/special.rs"
+old = '''                self.report_node_not_created(writer, dest_dir, &node_path, entry);
+'''
+new = '''                self.report_skipped_non_regular(entry);
+'''
+
+[[mutant]]
+name = "a socket is an error like a FIFO"
+file = "crates/transfer/src/receiver/directory/special.rs"
+old = '''        if entry.file_type() == FileType::Socket && !self.config.fake_super {
+            self.warn'''
+new = '''        if false {
+            self.warn'''
+
+[[mutant]]
+name = "a socket is only a warning with --fake-super"
+file = "crates/transfer/src/receiver/directory/special.rs"
+old = '''        if entry.file_type() == FileType::Socket && !self.config.fake_super {
+            self.warn'''
+new = '''        if entry.file_type() == FileType::Socket {
+            self.warn'''
+
+[[mutant]]
+name = "--super is ignored"
+file = "crates/transfer/src/receiver/directory/special.rs"
+old = '''            || (cfg!(not(unix)) && self.config.super_mode == Some(true))
+'''
+new = ''
+
+[[mutant]]
+name = "the options alone decide, as before"
+file = "crates/transfer/src/receiver/directory/special.rs"
+old = '''            let skipped = self.skips_as_non_regular(entry);
+            if !skipped && !(creates && (entry.is_device() || entry.is_special())) {
+                continue;
+            }
+            let node_path'''
+new = '''            let skipped = self.skips_as_non_regular(entry)
+                && !(entry.is_device() && self.config.flags.devices);
+            if !skipped && !(creates && (entry.is_device() || entry.is_special())) {
+                continue;
+            }
+            let node_path'''
+
+[[mutant]]
+name = "a dry run fails at a node it does not make"
+file = "crates/transfer/src/receiver/directory/special.rs"
+old = '''            let skipped = self.skips_as_non_regular(entry);
+            if !skipped && !(creates && (entry.is_device() || entry.is_special())) {
+                continue;
+            }
+            let node_path'''
+new = '''            let skipped = self.skips_as_non_regular(entry);
+            if !skipped && !(entry.is_device() || entry.is_special()) {
+                continue;
+            }
+            let node_path'''
