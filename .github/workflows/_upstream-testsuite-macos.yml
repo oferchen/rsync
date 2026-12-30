@@ -248,7 +248,7 @@ jobs:
   # symlink-race-dest, temp-dir-symlink-injection, daemon-module-chdir-symlink,
   # operator-path-backup-symlink, and all five chroot-*-inner-module. Those are
   # exactly the cells whose Linux passes are known to rest on Landlock rather
-  # than on the userspace confinement guard (task 1137 measured the guard
+  # than on the userspace confinement guard (a measurement showed the guard
   # failing on BOTH platforms under a symlinked ancestor), so a platform
   # without Landlock is the only place the guard is exercised unaided.
   #

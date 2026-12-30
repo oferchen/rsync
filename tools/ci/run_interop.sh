@@ -50,6 +50,9 @@ retry_curl() {
 
 workspace_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 target_dir="${workspace_root}/target/dist"
+# The program under test. OC_RSYNC_BIN names another one on purpose; it is then
+# neither built here nor compared with the checked-out commit.
+oc_program="${OC_RSYNC_BIN:-${target_dir}/oc-rsync}"
 upstream_src_root="${workspace_root}/target/interop/upstream-src"
 upstream_install_root="${workspace_root}/target/interop/upstream-install"
 interop_log_dir="${workspace_root}/target/interop/logs"
@@ -164,10 +167,38 @@ workdir=""
 hard_timeout=30
 
 ensure_workspace_binaries() {
-  if [[ -x "${target_dir}/oc-rsync" ]]; then
+  if [[ -x "$oc_program" ]]; then
     return
   fi
+  if [[ -n "${OC_RSYNC_BIN:-}" ]]; then
+    echo "OC_RSYNC_BIN=${OC_RSYNC_BIN} is not an executable file" >&2
+    return 1
+  fi
   cargo build --locked --profile dist --bin oc-rsync
+}
+
+# Print the program under test and its revision. A program that is already in
+# target/dist is not built again, so refuse one of another commit: the run
+# would test old code. The revision comes from --version, not from file times.
+check_program_revision() {
+  local program=$1 banner revision="" head built
+  banner=$("$program" --version)
+  if [[ "$banner" =~ revision\ \#([^\ \)]+) ]]; then
+    revision=${BASH_REMATCH[1]}
+  fi
+  echo "Program under test: ${program} (revision ${revision:-not printed})"
+  [[ -n "${OC_RSYNC_BIN:-}" ]] && return 0
+  if ! head=$(git -C "$workspace_root" rev-parse --verify --quiet HEAD); then
+    echo "  [info] no git checkout to compare the revision with"
+    return 0
+  fi
+  built=$(git -C "$workspace_root" rev-parse --verify --quiet "${revision:-none}^{commit}" || true)
+  if [[ "$built" != "$head" ]]; then
+    echo "${program} was built from ${revision:-an unknown revision}, but ${head:0:10} is checked out." >&2
+    echo "Build it again (cargo build --locked --profile dist --bin oc-rsync), or set" >&2
+    echo "OC_RSYNC_BIN to test this program on purpose." >&2
+    return 1
+  fi
 }
 
 build_jobs() {
@@ -2019,6 +2050,29 @@ is_known_failure() {
   is_known_failure_from_conf "$@"
 }
 
+# Prints the verdict of one cell and returns 0 for a pass, 1 for an unexpected
+# result and 2 for a known failure. A pass of a cell that known_failures.conf
+# lists is unexpected too: a rule that outlived its reason hides the next fault.
+# Arguments: exit status of the cell (0 = passed), then those of is_known_failure.
+cell_verdict() {
+  local status=$1
+  shift
+  local cell="$1:$2${3:+ (--protocol=$3)}"
+  if is_known_failure "$@"; then
+    if [[ "$status" -ne 0 ]]; then
+      echo "    SKIP (known limitation)"
+      return 2
+    fi
+    echo "    UNEXPECTED PASS: ${cell}: remove its rule from tools/ci/known_failures.conf"
+    return 1
+  fi
+  if [[ "$status" -ne 0 ]]; then
+    echo "    UNEXPECTED FAIL: ${cell}"
+    return 1
+  fi
+  echo "    PASS"
+}
+
 # Dotted release version of an upstream rsync binary, read from its --version
 # banner. The install path is not authoritative: a directory named 3.4.4 may
 # hold any binary, and /usr/bin/rsync on macOS is openrsync.
@@ -2033,7 +2087,7 @@ upstream_release_version() {
 # verification that does not fit the comp_run_scenario pattern.
 # ============================================================================
 
-# Helper: check if a standalone test is a known failure and report accordingly.
+# Helper: run a standalone test and report its verdict (see cell_verdict).
 # Uses global $standalone_upstream_version so version-scoped known-failure
 # rules can tell which upstream release produced the failure.
 run_standalone_test() {
@@ -2042,19 +2096,9 @@ run_standalone_test() {
   shift 2
 
   echo "  [standalone] ${name}"
-  if $test_func "$@"; then
-    echo "    PASS"
-    return 0
-  else
-    if is_known_failure "standalone" "$name" "" \
-        "${standalone_upstream_version:-}"; then
-      echo "    SKIP (known limitation)"
-      return 2
-    else
-      echo "    UNEXPECTED FAIL: standalone:${name}"
-      return 1
-    fi
-  fi
+  local status=0
+  $test_func "$@" || status=$?
+  cell_verdict "$status" "standalone" "$name" "" "${standalone_upstream_version:-}"
 }
 
 # #876: write-batch / read-batch roundtrip
@@ -3926,7 +3970,7 @@ WRAPPER
   return 0
 }
 
-# Task #146: SSH host:path SERVER-mode interop.
+# SSH host:path SERVER-mode interop.
 #
 # WHY THIS EXISTS (the daemon-only gap). The port-873 daemon cells above
 # (run_interop_case / comp_run_scenario over rsync://) reach the server through
@@ -11651,11 +11695,14 @@ run_standalone_interop_tests() {
 # Detect whether the host toolchain and the workdir filesystem can actually
 # set and read back POSIX ACLs / user xattrs. Without this, -avA/-avX legs
 # would transfer nothing meaningful (source carries no ACL/xattr) and the
-# verify would degrade to a bare tree compare. Cached in HOST_ACL_OK /
+# verify would degrade to a bare tree compare. Sets HOST_ACL_OK /
 # HOST_XATTR_OK (1 = usable, 0 = not). Linux tooling (setfacl/getfacl,
 # setfattr/getfattr) - the interop harness runs on Linux CI hosts.
+#
+# Call it once, before the version jobs start: they inherit the result. When
+# each job probed for itself, one deleted the probe file while another tested
+# it, and that one skipped its ACL or xattr leg.
 detect_host_acl_xattr_support() {
-  [[ -n "${HOST_ACL_OK:-}" ]] && return
   HOST_ACL_OK=0
   HOST_XATTR_OK=0
   local probe="${workdir}/.acl-xattr-probe"
@@ -11692,7 +11739,44 @@ upstream_supports_xattr() {
   grep -qiw "xattrs" <<<"$caps" && ! grep -qi "no xattrs" <<<"$caps"
 }
 
-# Uses global $comp_src, $oc_client, $up_identity, $hard_timeout.
+# Print why an ACL or xattr leg cannot run; print nothing when it can.
+attribute_leg_gap() {
+  local eff_proto=$1 host_ok=$2 peer_supports=$3 upstream_binary=$4
+  if [[ "$eff_proto" -lt 30 ]]; then
+    echo "protocol ${eff_proto} cannot carry it"
+  elif [[ "$host_ok" != 1 ]]; then
+    echo "the host cannot set and read it"
+  elif ! "$peer_supports" "$upstream_binary"; then
+    echo "the upstream binary is built without it"
+  fi
+}
+
+# Report a leg that cannot run. Below protocol 30 there is nothing to test.
+# From 30 on the CI runner and every peer have ACLs and xattrs, so there a gap
+# is a broken setup and fails the run; elsewhere the leg is skipped.
+report_attribute_leg_gap() {
+  local leg=$1 version=$2 eff_proto=$3 gap=$4
+  if [[ "$eff_proto" -ge 30 && -n "${GITHUB_ACTIONS:-}" ]]; then
+    echo "    UNEXPECTED SKIP: ${leg} vs upstream ${version}: ${gap}"
+    return 1
+  fi
+  echo "  [info] skipping ${leg} vs upstream ${version}: ${gap}"
+}
+
+# Counts the verdict of one cell in the counters of run_comprehensive_interop_case.
+# Arguments: those of cell_verdict.
+record_cell() {
+  local verdict=0
+  cell_verdict "$@" || verdict=$?
+  case "$verdict" in
+    0) passed=$((passed + 1)) ;;
+    2) known=$((known + 1)) ;;
+    *) unexpected=$((unexpected + 1)) ;;
+  esac
+}
+
+# Uses global $comp_src, $oc_client, $up_identity, $hard_timeout,
+# $HOST_ACL_OK, $HOST_XATTR_OK.
 run_comprehensive_interop_case() {
   local version=$1 upstream_binary=$2 oc_port=$3 upstream_port=$4
   local protocol_flag="${5:-}"
@@ -11743,8 +11827,7 @@ run_comprehensive_interop_case() {
     "permissions|-rlpv|perms"
     # acls / xattrs are registered below, gated on both the upstream binary's
     # advertised capability and the host filesystem actually supporting the
-    # feature (detect_host_acl_xattr_support). When unsupported the leg is
-    # honestly skipped rather than run as a no-op tree compare.
+    # feature (attribute_leg_gap).
   )
 
   # Extended scenarios for the newest upstream releases (see
@@ -11846,31 +11929,35 @@ run_comprehensive_interop_case() {
     scenarios+=("inc-recursive|-av --inc-recursive|inc-recursive")
   fi
 
+  local total=0 passed=0 known=0 unexpected=0 status=0
+
   # ACL / xattr legs gated on real capability: protocol >= 30, the upstream
   # binary must advertise the feature, AND the host filesystem must let us
   # set+read the attribute. Only then does the leg run a real -avA/-avX
   # transfer and assert the ACL/xattr round-trips (comp_run_scenario
-  # acls/xattrs verify). When unsupported the leg is skipped honestly instead
-  # of masquerading as a pass against an ACL/xattr-less peer.
-  detect_host_acl_xattr_support
-  if [[ "$eff_proto" -ge 30 && "${HOST_ACL_OK}" == 1 ]] && upstream_supports_acl "$upstream_binary"; then
+  # acls/xattrs verify), instead of masquerading as a pass against an
+  # ACL/xattr-less peer.
+  local gap
+  gap=$(attribute_leg_gap "$eff_proto" "$HOST_ACL_OK" upstream_supports_acl "$upstream_binary")
+  if [[ -z "$gap" ]]; then
     scenarios+=("acls|-avA|acls")
-  else
-    echo "  [info] proto ${eff_proto} / upstream ${version} / host lacks ACL support, skipping acls"
+  elif ! report_attribute_leg_gap acls "$version" "$eff_proto" "$gap"; then
+    total=$((total + 1))
+    unexpected=$((unexpected + 1))
   fi
   # xattrs runs against the newest upstream releases, capability- and
   # protocol-gated. The release test stays because 3.1.3 may be built without
   # --enable-xattr-support in a way upstream_supports_xattr cannot always see;
   # the proto/capability checks below are the substantive gate.
   if version_has_extended_matrix "${version}"; then
-    if [[ "$eff_proto" -ge 30 && "${HOST_XATTR_OK}" == 1 ]] && upstream_supports_xattr "$upstream_binary"; then
+    gap=$(attribute_leg_gap "$eff_proto" "$HOST_XATTR_OK" upstream_supports_xattr "$upstream_binary")
+    if [[ -z "$gap" ]]; then
       scenarios+=("xattrs|-avX|xattrs")
-    else
-      echo "  [info] proto ${eff_proto} / upstream ${version} / host lacks xattr support, skipping xattrs"
+    elif ! report_attribute_leg_gap xattrs "$version" "$eff_proto" "$gap"; then
+      total=$((total + 1))
+      unexpected=$((unexpected + 1))
     fi
   fi
-
-  local total=0 passed=0 known=0 unexpected=0
 
   # Direction 1: upstream client -> oc-rsync daemon
   start_oc_daemon_with_retry "$ocf" "$olf" "$upstream_binary" "$opf" "$oc_port"
@@ -11880,19 +11967,10 @@ run_comprehensive_interop_case() {
     [[ -n "$up_protocol_flag" ]] && flags="$flags $up_protocol_flag"
     total=$((total + 1))
     echo "  [upstream ${version}→oc] ${name}${sfx}"
-    if comp_run_scenario "$name" "$upstream_binary" "$flags" "$local_src" \
-        "rsync://127.0.0.1:${oc_port}/interop" "$od" "$olf" "$vtype"; then
-      echo "    PASS"
-      passed=$((passed + 1))
-    else
-      if is_known_failure "up" "$name" "$fp"; then
-        echo "    SKIP (known limitation)"
-        known=$((known + 1))
-      else
-        echo "    UNEXPECTED FAIL: up:${name} (fp=${fp:-native})"
-        unexpected=$((unexpected + 1))
-      fi
-    fi
+    status=0
+    comp_run_scenario "$name" "$upstream_binary" "$flags" "$local_src" \
+        "rsync://127.0.0.1:${oc_port}/interop" "$od" "$olf" "$vtype" || status=$?
+    record_cell "$status" "up" "$name" "$fp"
   done
 
   if [[ -n "$fp" ]]; then
@@ -11915,19 +11993,10 @@ run_comprehensive_interop_case() {
     [[ -n "$protocol_flag" ]] && flags="$flags $protocol_flag"
     total=$((total + 1))
     echo "  [oc→upstream ${version}] ${name}${sfx}"
-    if comp_run_scenario "$name" "$oc_client" "$flags" "$local_src" \
-        "rsync://127.0.0.1:${upstream_port}/interop" "$ud" "$ulf" "$vtype"; then
-      echo "    PASS"
-      passed=$((passed + 1))
-    else
-      if is_known_failure "oc" "$name" "$fp"; then
-        echo "    SKIP (known limitation)"
-        known=$((known + 1))
-      else
-        echo "    UNEXPECTED FAIL: oc:${name} (fp=${fp:-native})"
-        unexpected=$((unexpected + 1))
-      fi
-    fi
+    status=0
+    comp_run_scenario "$name" "$oc_client" "$flags" "$local_src" \
+        "rsync://127.0.0.1:${upstream_port}/interop" "$ud" "$ulf" "$vtype" || status=$?
+    record_cell "$status" "oc" "$name" "$fp"
   done
 
   if [[ -n "$fp" ]]; then
@@ -11950,18 +12019,9 @@ run_comprehensive_interop_case() {
     echo "  [oc-rsync SSH] remote-shell transfer to ${rhost}${sfx}"
     local ssh_dir="${workdir}/ssh-${tag}"
     mkdir -p "$ssh_dir"
-    if run_ssh_interop_test "$oc_client" "$local_src" "$ssh_dir" "$olf" "$rsh" "$rhost"; then
-      echo "    PASS"
-      passed=$((passed + 1))
-    else
-      if is_known_failure "oc" "ssh-transfer" "$fp"; then
-        echo "    SKIP (known limitation)"
-        known=$((known + 1))
-      else
-        echo "    UNEXPECTED FAIL: oc:ssh-transfer (fp=${fp:-native})"
-        unexpected=$((unexpected + 1))
-      fi
-    fi
+    status=0
+    run_ssh_interop_test "$oc_client" "$local_src" "$ssh_dir" "$olf" "$rsh" "$rhost" || status=$?
+    record_cell "$status" "oc" "ssh-transfer" "$fp"
   fi
 
   local fail=$((known + unexpected))
@@ -12242,18 +12302,14 @@ quic_make_big_tree() {
 
 # Records one cell outcome in the counters of run_quic_interop_tests.
 quic_record() {
-  local name=$1 ok=$2
+  local name=$1 ok=$2 verdict=0
   quic_total=$((quic_total + 1))
-  if [[ "$ok" == 0 ]]; then
-    echo "    PASS"
-    quic_passed=$((quic_passed + 1))
-  elif is_known_failure "quic" "$name" ""; then
-    echo "    SKIP (known limitation)"
-    quic_known=$((quic_known + 1))
-  else
-    echo "    UNEXPECTED FAIL: quic:${name}"
-    quic_unexpected=$((quic_unexpected + 1))
-  fi
+  cell_verdict "$ok" "quic" "$name" "" || verdict=$?
+  case "$verdict" in
+    0) quic_passed=$((quic_passed + 1)) ;;
+    2) quic_known=$((quic_known + 1)) ;;
+    *) quic_unexpected=$((quic_unexpected + 1)) ;;
+  esac
 }
 
 # Runs one transfer scenario over QUIC in every cipher family and
@@ -12727,10 +12783,13 @@ fi
 # For full interop tests, build oc-rsync, and the --features quic variant the
 # QUIC cells need
 ensure_workspace_binaries
+# The scenarios change directory, so a relative path would not be found.
+oc_program="$(cd "$(dirname "$oc_program")" && pwd)/$(basename "$oc_program")"
+check_program_revision "$oc_program"
 ensure_quic_binary
 
-oc_client="${target_dir}/oc-rsync"
-oc_binary="${target_dir}/oc-rsync"
+oc_client="$oc_program"
+oc_binary="$oc_program"
 
 workdir=$(mktemp -d)
 trap cleanup EXIT
@@ -12759,6 +12818,8 @@ failed=()
 comp_src="${workdir}/comp-source"
 setup_comprehensive_src "$comp_src"
 
+detect_host_acl_xattr_support
+
 # Directory for per-version failure results
 result_dir="${workdir}/parallel-results"
 mkdir -p "$result_dir"
@@ -12766,7 +12827,8 @@ mkdir -p "$result_dir"
 # Run all version tests (basic + comprehensive) in parallel subshells.
 # Each subshell gets its own copy of daemon PID globals, unique ports,
 # and unique temp directories. The read-only globals (comp_src, src,
-# oc_client, oc_binary, up_identity, hard_timeout) are inherited safely.
+# oc_client, oc_binary, up_identity, hard_timeout, HOST_ACL_OK,
+# HOST_XATTR_OK) are inherited safely.
 # Ports are allocated here, before the fork, so no two workers share one.
 parallel_ports=($(allocate_distinct_ephemeral_ports $((2 * ${#versions[@]}))))
 version_pids=()

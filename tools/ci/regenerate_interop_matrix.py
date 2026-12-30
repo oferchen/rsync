@@ -285,7 +285,7 @@ RE_STANDALONE = re.compile(r"\[standalone\]\s+(.+)\s*$")
 # Result lines
 RE_PASS = re.compile(r"^\s+PASS\s*$")
 RE_KNOWN = re.compile(r"^\s+SKIP\s+\(known limitation\)\s*$")
-RE_FAIL = re.compile(r"^\s+(?:FAIL|UNEXPECTED FAIL)")
+RE_FAIL = re.compile(r"^\s+(?:FAIL|UNEXPECTED (?:FAIL|PASS))")
 # 2.6.9 specific lines
 RE_269_PUSH_PASS = re.compile(
     r"PASS:\s+oc-rsync\s*->\s*rsync\s+2\.6\.9\s+push"

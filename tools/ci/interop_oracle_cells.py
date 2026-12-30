@@ -274,7 +274,7 @@ def _proto33(have: set[str]) -> list[Cell]:
 
 
 def _core_opts(opts: tuple[str, ...], version: str, direction: str, role: str) -> tuple[str, ...]:
-    """Core options, minus incremental recursion where task-2520 makes the output racy.
+    """Core options, minus incremental recursion where it makes the output racy.
 
     An oc client pushing under INC_RECURSE itemizes some directories from a
     segment it has already reclaimed, so whether a directory prints as `cd`
@@ -282,7 +282,7 @@ def _core_opts(opts: tuple[str, ...], version: str, direction: str, role: str) -
     by timing cannot carry an expectation row, so the core oc-client push
     cells turn incremental recursion off and the deterministic
     `inc-recurse-dirs` cell carries the defect instead. Delete this when
-    task-2520 lands. rsync < 3.0 has neither the feature nor the option.
+    the client names such a directory from its own segment. rsync < 3.0 has neither the feature nor the option.
     """
     if role == "oc-client" and direction == "push" and version_tuple(version) >= (3, 0):
         return opts + ("--no-inc-recursive",)

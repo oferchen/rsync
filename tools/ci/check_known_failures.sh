@@ -151,8 +151,6 @@ run_daemon_test() {
   # Map scenario names to flags
   local flags=""
   case "$scenario_name" in
-    acls)     flags="-avA" ;;
-    xattrs)   flags="-avX" ;;
     itemize)  flags="-avi" ;;
     protocol-31) flags="-av --protocol=31" ;;
     *)        flags="-av" ;;
