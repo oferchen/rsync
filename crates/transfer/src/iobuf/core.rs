@@ -977,6 +977,9 @@ mod tests {
         assert_eq!(written.load(Ordering::Relaxed), 7);
     }
 
+    /// The directions of each wait: input, output.
+    type Waits = Rc<RefCell<Vec<(bool, bool)>>>;
+
     /// The core of a [`FullUntilWaited`] transport holding `pending_input`, with
     /// `abc` in the multiplex buffer, and the waits it made.
     fn full_core_with_output(
@@ -984,7 +987,7 @@ mod tests {
     ) -> (
         SharedCore<'static>,
         crate::writer::multiplex::MultiplexWriter<CoreWriter<'static>>,
-        Rc<RefCell<Vec<(bool, bool)>>>,
+        Waits,
     ) {
         let waits = Rc::new(RefCell::new(Vec::new()));
         let core = Core::new(
