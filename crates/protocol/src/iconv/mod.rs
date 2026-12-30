@@ -35,6 +35,12 @@ pub use trace::{
     trace_msg_checking_via_isprint, trace_peer_charset,
 };
 
+/// Whether this build can convert names (upstream: `ICONV_OPTION`).
+///
+/// Other crates ask here instead of testing a feature of their own, which can
+/// be off while this crate converts.
+pub const SUPPORTED: bool = cfg!(feature = "iconv");
+
 #[cfg(test)]
 mod tests {
     use super::*;

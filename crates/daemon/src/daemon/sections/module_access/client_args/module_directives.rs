@@ -41,7 +41,7 @@ fn resolve_module_charset_converter(
     charset: Option<&str>,
 ) -> Result<Option<FilenameConverter>, OpenError> {
     let raw = charset.unwrap_or_default().trim();
-    if raw.is_empty() || !cfg!(feature = "iconv") {
+    if raw.is_empty() || !protocol::iconv::SUPPORTED {
         return Ok(None);
     }
 
