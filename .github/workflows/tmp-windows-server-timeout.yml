@@ -56,7 +56,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 240
     env:
       # The commit before the change.
       BEFORE: 342ae359bc
@@ -70,6 +70,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      - name: Check the pipes of the script
+        run: python --version && python tools/server_pipes.py check
 
       - name: Install Rust (stable)
         uses: ./.github/actions/rust-toolchain
@@ -103,3 +106,7 @@ jobs:
         run: |
           rsync --version | sed -n 1p
           python tools/server_pipes.py rows "rsync=$(command -v rsync)"
+
+      - name: Speed
+        if: ${{ !cancelled() }}
+        run: python tools/server_pipes.py speed "$after_exe" "before=$before_exe" "after=$after_exe"

@@ -3,6 +3,7 @@
 
 usage: server_pipes.py rows NAME=PROGRAM...
        server_pipes.py speed CLIENT NAME=PROGRAM...
+       server_pipes.py check
 
 Pipes of the server:
 4k      4 KiB, opened for overlapped calls, as sshd of OpenSSH for Windows does
@@ -17,6 +18,9 @@ full    after 1 MB nothing more is read from the server, and nothing sent to it
 mute    there is no client, and the server never gets a byte
 slow1   after 1 MB the client takes 1 KiB a second for 20 seconds, then the rest
 slow2   the same with 2 KiB a second
+
+check: each kind of pipe with a small Python program as the server, to find a
+fault of this script before the long build.
 
 speed: CLIENT copies from and to each program. With `64k` the server gets the
 client's own pipes. With `4k` a Python program passes everything on, which costs
@@ -52,7 +56,12 @@ STOP_AT = 1_000_000
 SLOW_SECONDS = 20
 PIPES = {"4k": (4096, True), "64k": (65536, False)}
 ONE_PIPE = {"one4k": PIPES["4k"], "one64k": PIPES["64k"]} if WINDOWS else {}
+# PIPE_ACCESS_OUTBOUND of winbase.h. The module _winapi has only the other two.
+PIPE_ACCESS_OUTBOUND = 0x00000002
 ROUNDS = 5
+# One round of this cell took 5 seconds longer on Linux, so it gets more.
+MANY = {("small", "4k", "push"): 15 if WINDOWS else 100}
+SLOW_ROUND = {"small": 3, "big": 6}
 NAMES = itertools.count()
 
 
@@ -73,7 +82,7 @@ def make_pipe(kind, server_reads):
     name = rf"\\.\pipe\server-pipes-{os.getpid()}-{next(NAMES)}"
     ours = _winapi.CreateNamedPipe(
         name,
-        (_winapi.PIPE_ACCESS_OUTBOUND if server_reads else _winapi.PIPE_ACCESS_INBOUND)
+        (PIPE_ACCESS_OUTBOUND if server_reads else _winapi.PIPE_ACCESS_INBOUND)
         | _winapi.FILE_FLAG_FIRST_PIPE_INSTANCE,
         _winapi.PIPE_WAIT,
         1,
@@ -367,6 +376,48 @@ class Cell:
         return text, right
 
 
+ECHO = """
+import os
+left = 100_000
+while left:
+    data = os.read(0, 4096)
+    left -= len(data)
+    while data:
+        data = data[os.write(1, data):]
+"""
+
+
+def check():
+    wrong = False
+    for kind in [*PIPES, *ONE_PIPE]:
+        command = [sys.executable, "-c", ECHO]
+        if kind in ONE_PIPE:
+            process, pipes = start_on_one_pipe(command, kind)
+        else:
+            process, *descriptors = start_on_pipes(command, kind)
+            pipes = Descriptors(*descriptors)
+        data, back = os.urandom(100_000), []
+
+        def collect(pipes=pipes, back=back):
+            while piece := pipes.read(65536):
+                back.append(piece)
+
+        reader = threading.Thread(target=collect, daemon=True)
+        writer = threading.Thread(target=pipes.write, args=(data,), daemon=True)
+        reader.start()
+        writer.start()
+        reader.join(LIMIT)
+        if process.poll() is None:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(1)
+        right = b"".join(back) == data and process.poll() == 0
+        wrong |= not right
+        print(f"check | {kind} | right {right} | {len(b''.join(back))} bytes back, code {process.poll()}", flush=True)
+        if process.poll() is None:
+            process.kill()
+    sys.exit("a pipe of this script does not work" if wrong else 0)
+
+
 def rows(programs):
     broken = False
     for name, program in programs:
@@ -375,7 +426,10 @@ def rows(programs):
                 for mode in modes:
                     if kind in ONE_PIPE and mode.startswith("slow"):
                         continue
-                    text, right = Cell(program, kind, route, mode).run()
+                    try:
+                        text, right = Cell(program, kind, route, mode).run()
+                    except OSError as error:
+                        text, right = f"FAULT OF THIS SCRIPT: {error!r}", False
                     print(f"row | {name} | {kind} | {route} | {mode} | {text}", flush=True)
                     broken |= mode == "none" and not right
     # The rows are to be read. Only a normal copy that fails makes them worthless.
@@ -407,6 +461,51 @@ def digest(tree):
     return total.hexdigest()
 
 
+def family(pid):
+    """The process and all that it started, on Linux."""
+    parents = {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError):
+            parents[int(stat.parent.name)] = int(stat.read_text().rpartition(")")[2].split()[1])
+    members = [pid]
+    for member in members:
+        members += [child for child, parent in parents.items() if parent == member]
+    return members
+
+
+def show_waits(pid, done, seconds):
+    """Prints every second what each thread waits for, once a round is slow."""
+    while not done.wait(seconds):
+        seconds = 1
+        for member in family(pid):
+            for task in Path(f"/proc/{member}/task").glob("*"):
+                with contextlib.suppress(OSError):
+                    fields = (task / "stat").read_text().rpartition(")")[2].split()
+                    name = (task / "comm").read_text().strip()
+                    wchan = (task / "wchan").read_text()
+                    call = (task / "syscall").read_text().strip()
+                    cpu = f"user {fields[11]} system {fields[12]}"
+                    print(f"wait | {member}/{task.name} {name} | {fields[0]} | {wchan} | {call} | {cpu}", flush=True)
+        for name in ("/proc/pressure/io", "/proc/loadavg"):
+            with contextlib.suppress(OSError):
+                print(f"wait | {name} | {' / '.join(Path(name).read_text().splitlines())}", flush=True)
+
+
+def run_round(command, root, limit):
+    """Returns the seconds that `command` took."""
+    done = threading.Event()
+    began = time.perf_counter()
+    process = subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL)
+    if not WINDOWS:
+        threading.Thread(target=show_waits, args=(process.pid, done, limit), daemon=True).start()
+    code = process.wait()
+    took = time.perf_counter() - began
+    done.set()
+    if code:
+        sys.exit(f"exit {code}: {command}")
+    return took
+
+
 def speed(client, programs):
     root = Path(tempfile.mkdtemp(prefix="pipes"))
     wrong = False
@@ -418,14 +517,12 @@ def speed(client, programs):
                 copy = root / f"{tree.name}-{kind}-{route}"
                 seconds = {name: [] for name, _ in programs}
                 # The first round makes the files and does not count.
-                for turn in range(ROUNDS + 1):
+                for turn in range(MANY.get((tree.name, kind, route), ROUNDS) + 1):
                     for name, program in programs if turn % 2 else programs[::-1]:
                         source, target = f"{tree.name}/", f"{copy.name}/"
                         operands = [f"host:{source}", target] if route == "pull" else [source, f"host:{target}"]
                         command = [client, *options, "-e", shell_command("shell", kind), f"--rsync-path={program}"]
-                        began = time.perf_counter()
-                        subprocess.run([*command, *operands], cwd=root, stdin=subprocess.DEVNULL, check=True)
-                        took = time.perf_counter() - began
+                        took = run_round([*command, *operands], root, SLOW_ROUND[tree.name])
                         print(f"round {turn} | {tree.name} | {kind} | {route} | {name} | {took:.2f} s", flush=True)
                         if turn:
                             seconds[name].append(took)
@@ -454,6 +551,8 @@ if __name__ == "__main__":
         direct_shell(sys.argv[2])
     elif what == "rows":
         rows(named(sys.argv[2:]))
+    elif what == "check":
+        check()
     elif what == "speed":
         speed(sys.argv[2], named(sys.argv[3:]))
     else:
