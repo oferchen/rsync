@@ -73,6 +73,7 @@ use crate::local_copy::create_symlink;
 pub fn copy_pre_image_to_backup(
     source: &Path,
     backup_path: &Path,
+    fsync: bool,
 ) -> Result<fs::Metadata, BackupCopyError> {
     let failed = |step| move |error| BackupCopyError { step, error };
     let mut reader =
@@ -105,6 +106,10 @@ pub fn copy_pre_image_to_backup(
     writer
         .set_permissions(source_meta.permissions())
         .map_err(failed(BackupCopyStep::Copy))?;
+    // upstream: rsync 3.5.3 util1.c copy_file_from_fd() - `do_fsync && fsync(ofd)`.
+    if fsync {
+        writer.sync_all().map_err(failed(BackupCopyStep::Copy))?;
+    }
     crate::local_copy::overrides::close_backup(writer).map_err(failed(BackupCopyStep::Close))?;
     Ok(source_meta)
 }
@@ -118,7 +123,7 @@ pub enum BackupCopyStep {
     Unlink,
     /// Creating the new backup (upstream's `open %s`).
     Create,
-    /// Copying the bytes, and off Unix the read-only bit.
+    /// Copying the bytes or syncing them, and off Unix the read-only bit.
     Copy,
     /// Closing the finished backup (upstream's `close failed on %s`).
     Close,
@@ -634,7 +639,7 @@ pub(crate) fn copy_entry_to_backup(
         // the pre-image out of the tree. Shared with the `--inplace` tier: it
         // is the same upstream `copy_file()` call with the same destination
         // policy.
-        copy_pre_image_to_backup(source, backup_path)
+        copy_pre_image_to_backup(source, backup_path, false)
             .map_err(|failure| LocalCopyError::io("create backup", backup_path, failure.error))?;
         return Ok(Some(BackupStrategy::Copy));
     }
@@ -785,7 +790,7 @@ mod tests {
         for (old, private) in [(0o4750, 0o700), (0o640, 0o600), (0o444, 0o400)] {
             fs::set_permissions(&source, fs::Permissions::from_mode(old)).expect("chmod source");
 
-            copy_pre_image_to_backup(&source, &backup).expect("copy the pre-image aside");
+            copy_pre_image_to_backup(&source, &backup, false).expect("copy the pre-image aside");
 
             assert_eq!(fs::read(&backup).expect("read backup"), b"PRE-IMAGE");
             let mode = fs::metadata(&backup)
@@ -823,7 +828,8 @@ mod tests {
         std::os::unix::fs::symlink(base.join("outside"), &dest).expect("plant symlink");
         let backup = base.join("f~");
 
-        copy_pre_image_to_backup(&dest.join("f"), &backup).expect("copy the pre-image aside");
+        copy_pre_image_to_backup(&dest.join("f"), &backup, false)
+            .expect("copy the pre-image aside");
 
         assert_eq!(fs::read(&backup).expect("read backup"), b"PRE-IMAGE");
     }
@@ -839,7 +845,7 @@ mod tests {
         fs::write(&source, b"short").expect("write source");
         fs::write(&backup, b"a much longer previous backup").expect("write stale backup");
 
-        copy_pre_image_to_backup(&source, &backup).expect("copy the pre-image aside");
+        copy_pre_image_to_backup(&source, &backup, false).expect("copy the pre-image aside");
 
         assert_eq!(fs::read(&backup).expect("read backup"), b"short");
     }
@@ -851,7 +857,8 @@ mod tests {
     fn copy_pre_image_to_backup_reports_notfound_for_a_vanished_source() {
         let dir = tempfile::tempdir().expect("tempdir");
 
-        let error = copy_pre_image_to_backup(&dir.path().join("gone"), &dir.path().join("gone~"))
+        let gone = dir.path().join("gone");
+        let error = copy_pre_image_to_backup(&gone, &dir.path().join("gone~"), false)
             .expect_err("a missing source cannot be backed up");
 
         assert_eq!(error.step, BackupCopyStep::Source);
@@ -870,7 +877,7 @@ mod tests {
         fs::write(&source, b"PRE-IMAGE").expect("write source");
         fs::create_dir_all(backup.join("inside")).expect("mkdir backup name");
 
-        let error = copy_pre_image_to_backup(&source, &backup)
+        let error = copy_pre_image_to_backup(&source, &backup, false)
             .expect_err("a directory at the backup name cannot be replaced");
 
         assert_eq!(error.step, BackupCopyStep::Unlink);
@@ -892,7 +899,7 @@ mod tests {
         fs::write(&source, b"PRE-IMAGE").expect("write source");
 
         let error = crate::local_copy::with_refused_backup_close(|| {
-            copy_pre_image_to_backup(&source, &dir.path().join("dest~"))
+            copy_pre_image_to_backup(&source, &dir.path().join("dest~"), false)
         })
         .expect_err("the close reports an error");
 
@@ -909,7 +916,8 @@ mod tests {
         let source = dir.path().join("dest");
         fs::write(&source, b"PRE-IMAGE").expect("write source");
 
-        let error = copy_pre_image_to_backup(&source, &dir.path().join("missing").join("dest"))
+        let backup = dir.path().join("missing/dest");
+        let error = copy_pre_image_to_backup(&source, &backup, false)
             .expect_err("a backup in a missing directory cannot be created");
 
         assert_eq!(error.step, BackupCopyStep::Create);

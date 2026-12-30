@@ -178,6 +178,9 @@ impl ReceiverContext {
                 if let Some(line) = self.backup_collision_line(&failure.error) {
                     let _ = self.emit_error_xfer_line(writer, line);
                 }
+                if let Some(line) = self.failed_backup_copy_line(&failure.error) {
+                    let _ = self.emit_error_line(writer, &line);
+                }
                 let _ = self.emit_generator_error_xfer(
                     writer,
                     &format!(
@@ -205,6 +208,26 @@ impl ReceiverContext {
         };
         op.failure_line(&self.full_fname(path, None), None, "", None)
             .map(|line| line + "\n")
+    }
+
+    /// The line for a file that could not be copied to its backup; `None` for any
+    /// other error.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `make_backup_inner()` - `rsyserr(FERROR,
+    /// errno, "keep_backup failed: ...")`, printed before the caller's own line.
+    fn failed_backup_copy_line(&self, error: &io::Error) -> Option<String> {
+        use crate::temp_guard::{CommitOp, commit_op_destination, commit_op_failure};
+
+        let (op @ CommitOp::BackupCopy, path) = commit_op_failure(error)? else {
+            return None;
+        };
+        op.failure_line(
+            &self.full_fname(path, None),
+            commit_op_destination(error),
+            &logging::upstream_errno_text(error),
+            None,
+        )
+        .map(|line| line + "\n")
     }
 
     /// Prints `notices` in order and returns the `io_error` bits they raise.
@@ -372,6 +395,11 @@ mod tests {
                 .push(("FINFO", String::from_utf8_lossy(data).into_owned()));
             Ok(())
         }
+        fn send_msg_error(&mut self, data: &[u8]) -> io::Result<()> {
+            self.0
+                .push(("FERROR", String::from_utf8_lossy(data).into_owned()));
+            Ok(())
+        }
         fn send_msg_error_xfer(&mut self, data: &[u8]) -> io::Result<()> {
             self.0
                 .push(("FERROR_XFER", String::from_utf8_lossy(data).into_owned()));
@@ -498,6 +526,50 @@ mod tests {
                 (
                     "FERROR_XFER",
                     "rsync: [generator] delete_file: make_backup(a) failed: File exists (17)\n"
+                        .to_owned()
+                ),
+            ]
+        );
+        assert!(ctx.got_xfer_error.get());
+    }
+
+    /// A file whose copy to the backup failed is told in two lines as well: the
+    /// first names the backup, the second says that the file was not deleted.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `make_backup_inner()` at `FERROR`, then
+    /// delete.c `delete_item_with_stat()` at `FERROR_XFER`.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_backup_copy_is_reported_before_the_failed_delete() {
+        use crate::temp_guard::{CommitOp, attach_commit_op_between};
+
+        let ctx = server_receiver();
+        let mut writer = FrameCapture::default();
+        let full = DeleteFailure::new(
+            DeleteStep::MakeBackup,
+            attach_commit_op_between(
+                CommitOp::BackupCopy,
+                Path::new("/w/dest/a"),
+                Some(Path::new("/w/bak/a")),
+                io::Error::from_raw_os_error(fast_io::errno::EACCES),
+            ),
+        );
+
+        ctx.report_delete_failure(&mut writer, Path::new("a"), &full);
+
+        assert_eq!(
+            writer.0,
+            [
+                (
+                    "FERROR",
+                    "rsync: [generator] keep_backup failed: \"/w/dest/a\" -> \"/w/bak/a\": \
+                     Permission denied (13)\n"
+                        .to_owned()
+                ),
+                (
+                    "FERROR_XFER",
+                    "rsync: [generator] delete_file: make_backup(a) failed: \
+                     Permission denied (13)\n"
                         .to_owned()
                 ),
             ]

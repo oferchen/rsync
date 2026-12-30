@@ -349,7 +349,9 @@ impl PipelinedReceiver {
                         .unwrap_or(target),
                 )
             }
-            crate::temp_guard::CommitOp::Backup => crate::temp_guard::commit_op_destination(error),
+            crate::temp_guard::CommitOp::Backup | crate::temp_guard::CommitOp::BackupCopy => {
+                crate::temp_guard::commit_op_destination(error)
+            }
             _ => None,
         };
         op.failure_line(

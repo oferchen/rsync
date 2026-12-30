@@ -38,6 +38,11 @@ pub enum CommitOp {
     Open,
     /// Moving the pre-image aside under `--backup`.
     Backup,
+    /// Copying an entry that is about to be deleted to a backup area on another
+    /// filesystem. The operand is that entry and the destination its backup. It has
+    /// the words of [`Self::Backup`] with the generator's role, and a deletion
+    /// prints its own line after them.
+    BackupCopy,
     /// Creating the `--backup-dir` itself, the first time a file is backed
     /// up. The operand is the backup directory. Upstream prints nothing for
     /// it: `get_backup_name()` returns NULL when `make_path()` fails
@@ -140,11 +145,14 @@ impl CommitOp {
                 if self == Self::Copy { "copy" } else { "rename" },
                 target.unwrap_or_default()
             ),
-            (Self::Backup, Some(backup)) => {
-                format!("rsync: [receiver] keep_backup failed: {name} -> \"{backup}\": {reason}")
-            }
-            (Self::Backup, None) => {
-                format!("rsync: [receiver] keep_backup failed: {name}: {reason}")
+            (Self::Backup | Self::BackupCopy, backup) => {
+                let role = if self == Self::BackupCopy {
+                    "generator"
+                } else {
+                    "receiver"
+                };
+                let arrow = backup.map_or_else(String::new, |path| format!(" -> \"{path}\""));
+                format!("rsync: [{role}] keep_backup failed: {name}{arrow}: {reason}")
             }
             (Self::BackupMkdir, dir) => format!(
                 "rsync: [receiver] backup mkdir {} failed: {reason}",
@@ -360,6 +368,7 @@ impl CommitDisposition {
             )) => Self::SkipFile,
             Some((
                 CommitOp::Backup
+                | CommitOp::BackupCopy
                 | CommitOp::BackupDir
                 | CommitOp::BackupMkdir
                 | CommitOp::BackupCollision
@@ -419,6 +428,12 @@ mod tests {
                 Some(format!("rsync: [receiver] {body}: {reason}"))
             );
         }
+        assert_eq!(
+            CommitOp::BackupCopy.failure_line(name, target, reason, None),
+            Some(format!(
+                "rsync: [generator] keep_backup failed: {name} -> \"a\": {reason}"
+            ))
+        );
         assert_eq!(
             CommitOp::Seek.failure_line(name, None, reason, Some(4096)),
             Some(format!(
