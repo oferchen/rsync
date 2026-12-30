@@ -142,7 +142,7 @@ fn drain_within<S: PeerDrainStream + ?Sized>(
             continue;
         }
         if end_of_stream.is_some() {
-            wait = wait.min(quiet_at - now);
+            wait = wait.min(quiet_at.saturating_sub(now));
         }
         let _ = stream.set_drain_timeout(Some(wait));
         match stream.read(&mut sink) {
