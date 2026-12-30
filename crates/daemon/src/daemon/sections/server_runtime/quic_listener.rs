@@ -397,8 +397,7 @@ fn hand_off_quic_stream(
     let (front, session) = relay_pair()?;
     channel.send(&record, session.fds())?;
     drop(session);
-    thread::Builder::new()
-        .spawn(move || relay_quic_stream(stream, &front, FINISH_STALL_LIMIT))?;
+    thread::Builder::new().spawn(move || relay_quic_stream(stream, &front, FINISH_STALL_LIMIT))?;
     Ok(())
 }
 

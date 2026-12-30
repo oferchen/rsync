@@ -69,7 +69,7 @@ pub(super) const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(20);
 /// gives up unacknowledged data after about 15 minutes (`tcp_retries2` in
 /// tcp(7)), so an outage that a TCP transfer survives does not end a QUIC one.
 /// `--timeout` is the way to a shorter limit, as over TCP.
-pub(super) const IDLE_LIMIT: Duration = Duration::from_secs(15 * 60);
+pub(super) const IDLE_LIMIT: Duration = Duration::from_mins(15);
 
 /// Selectable QUIC congestion-control algorithm.
 ///
