@@ -140,7 +140,10 @@ fn hard_links_delay_deletion_until_the_lookahead_has_seen_a_read_error() {
             let keeps_more = options[0].contains('t')
                 && got.is_some_and(|(code, ours, _)| {
                     code == expected.0
-                        && ours.iter().zip(expected.1).all(|(kept, needed)| *kept || !needed)
+                        && ours
+                            .iter()
+                            .zip(expected.1)
+                            .all(|(kept, needed)| *kept || !needed)
                 });
             if got != Some(expected) && !keeps_more {
                 wrong.push(format!(
