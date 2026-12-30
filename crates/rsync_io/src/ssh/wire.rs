@@ -63,10 +63,9 @@ pub(super) struct WireSetup {
 /// `child_stdout_blocking` is the resolved `--blocking-io` mode: upstream's
 /// `fd_pair()` leaves every end non-blocking and pipe.c:80-82 then sets the
 /// child's stdin blocking, and its stdout blocking only when `blocking_io`.
-/// The parent ends stay blocking - unlike upstream, whose `io.c` multiplexes
-/// non-blocking descriptors with `select()`, every reader and writer here
-/// blocks (or waits on io_uring), so `O_NONBLOCK` would only turn waits into
-/// `EAGAIN` errors.
+/// The parent ends start blocking, because the version exchange waits in its
+/// reads and writes. The transfer polls them and switches them then
+/// ([`SshReader::transport`](super::connection::SshReader::transport)).
 pub(super) fn configure_wire(command: &mut Command, child_stdout_blocking: bool) -> WireSetup {
     #[cfg(unix)]
     {
@@ -295,9 +294,16 @@ impl WireReader {
     }
 
     /// Returns `true` when reads are submitted through io_uring.
-    #[cfg(all(test, unix))]
+    #[cfg(unix)]
     pub(super) fn uses_io_uring(&self) -> bool {
         self.uring.is_some()
+    }
+}
+
+#[cfg(unix)]
+impl std::os::fd::AsFd for WireReader {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        std::os::fd::AsFd::as_fd(&self.end)
     }
 }
 
@@ -392,9 +398,16 @@ impl WireWriter {
     }
 
     /// Returns `true` when writes are submitted through io_uring.
-    #[cfg(all(test, unix))]
+    #[cfg(unix)]
     pub(super) fn uses_io_uring(&self) -> bool {
         self.uring.is_some()
+    }
+}
+
+#[cfg(unix)]
+impl std::os::fd::AsFd for WireWriter {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        std::os::fd::AsFd::as_fd(&self.end)
     }
 }
 

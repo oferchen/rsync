@@ -1863,3 +1863,88 @@ fn shutting_the_wire_down_ends_a_blocked_write_with_the_shutdown_error() {
     wire_thread.join().expect("wire thread");
     fast_io::signal::reset_shutdown_for_testing();
 }
+
+/// Sends 1 MiB before it reads anything, then counts what it gets.
+#[cfg(unix)]
+fn busy_shell(io_uring: fast_io::IoUringPolicy) -> SshCommand {
+    let mut command = SshCommand::new("");
+    command
+        .set_program("/bin/sh")
+        .set_blocking_io(Some(true))
+        .set_io_uring_policy(io_uring)
+        .set_remote_command([
+            OsString::from("-c"),
+            OsString::from("head -c 1048576 /dev/zero; wc -c"),
+        ]);
+    command
+}
+
+/// WHY: a side that does not read while it waits to write stops for good when
+/// the other side does the same (upstream: main.c:1467-1468, io.c
+/// `perform_io()`).
+#[cfg(unix)]
+#[test]
+fn a_transfer_reads_the_remote_shell_while_it_waits_to_write() {
+    const SIZE: usize = 1024 * 1024;
+    let connection = busy_shell(fast_io::IoUringPolicy::Auto)
+        .spawn()
+        .expect("spawn /bin/sh");
+    let (mut reader, mut writer, child) = connection.split().expect("split");
+    let mut transport = reader.transport(&mut writer).expect("transport");
+    assert!(transport.waits_for_both(), "a blocking call would stay here");
+
+    let (mut sent, mut received) = (0, 0);
+    let mut buf = vec![0u8; 64 * 1024];
+    while sent < SIZE || received < SIZE {
+        transport
+            .wait(received < SIZE, sent < SIZE, None)
+            .expect("wait");
+        if sent < SIZE {
+            let len = buf.len().min(SIZE - sent);
+            sent += transport
+                .try_write(&vec![b'x'; len])
+                .expect("write")
+                .unwrap_or(0);
+        }
+        if received < SIZE {
+            let len = buf.len().min(SIZE - received);
+            match transport.try_read(&mut buf[..len]).expect("read") {
+                Some(0) => panic!("the shell ended after {received} bytes"),
+                got => received += got.unwrap_or(0),
+            }
+        }
+    }
+    drop(transport);
+    drop(writer);
+
+    let mut count = String::new();
+    let status = child.wait().expect("reap child");
+    assert!(status.success());
+    // The descriptor is still in non-blocking mode; the shell has ended, so
+    // everything it wrote is there.
+    reader.read_to_string(&mut count).expect("the count");
+    assert_eq!(count.trim(), SIZE.to_string(), "every byte arrived");
+}
+
+/// WHY: a call through io_uring waits in the kernel. Offered as one that can be
+/// polled, the transfer would send requests it cannot take back.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_wire_through_io_uring_is_not_polled() {
+    if !fast_io::is_io_uring_available() {
+        eprintln!("skipping: io_uring is not available");
+        return;
+    }
+    let connection = busy_shell(fast_io::IoUringPolicy::Enabled)
+        .spawn()
+        .expect("spawn /bin/sh");
+    let (mut reader, mut writer, child) = connection.split().expect("split");
+    let transport = reader.transport(&mut writer).expect("transport");
+    assert!(!transport.waits_for_both());
+
+    // Nobody reads what the shell writes, so it ends only without us.
+    drop(transport);
+    drop(reader);
+    drop(writer);
+    let _ = child.wait();
+}
